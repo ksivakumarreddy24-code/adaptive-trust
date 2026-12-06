@@ -48,3 +48,28 @@ export function getDashboardEvents(organisationId, token) {
 export function getDevices(organisationId, token) {
   return apiRequest(`/organisations/${organisationId}/devices`, { token })
 }
+
+export function approveDevice(organisationId, deviceId, token) {
+  return apiRequest(
+    `/organisations/${organisationId}/devices/${deviceId}/approve`,
+    { method: 'POST', token }
+  )
+}
+
+export function revokeDevice(organisationId, deviceId, token) {
+  return apiRequest(
+    `/organisations/${organisationId}/devices/${deviceId}/revoke`,
+    { method: 'POST', token }
+  )
+}
+
+export function getMySessions(token) {
+  return apiRequest('/sessions/me', { token })
+}
+
+export function revokeSession(sessionId, token) {
+  return apiRequest(`/sessions/${sessionId}/revoke`, {
+    method: 'POST',
+    token,
+  })
+}

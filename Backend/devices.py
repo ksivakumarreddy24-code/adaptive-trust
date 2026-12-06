@@ -2,6 +2,7 @@
 from uuid import UUID
 from typing import Any
 
+
 def get_organisation_devices(
     connection: Any,
     organisation_id: UUID,
@@ -41,6 +42,7 @@ def get_organisation_devices(
         for row in rows
     ]
 
+
 def approve_device(
     connection: Any,
     organisation_id: UUID,
@@ -63,15 +65,18 @@ def approve_device(
 
         return cursor.fetchone() is not None
 
+
 def revoke_device(
     connection: Any,
     organisation_id: UUID,
     device_id: UUID,
-) -> int:
+) -> int | None:
     """
     Revoke a device and all its active sessions.
 
-    Returns the number of sessions revoked.
+    Returns:
+        Number of sessions revoked, including zero.
+        None if the device does not exist or is already revoked.
     """
 
     with connection.cursor() as cursor:
@@ -90,7 +95,7 @@ def revoke_device(
         device = cursor.fetchone()
 
         if device is None:
-            return 0
+            return None
 
         cursor.execute(
             """
