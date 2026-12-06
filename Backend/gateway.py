@@ -1,10 +1,10 @@
 
-
 from uuid import UUID
 from typing import Any
 
 from risk_engine import calculate_risk
 from security_events import record_security_event
+
 
 def evaluate_access_request(
     connection: Any,
@@ -16,8 +16,8 @@ def evaluate_access_request(
     """
     Evaluate a protected application access request.
 
-    Invalid or revoked sessions/devices are rejected
-    before risk scoring.
+    Invalid sessions, inactive users, and inactive devices
+    are rejected before risk scoring.
     """
 
     with connection.cursor() as cursor:
@@ -28,11 +28,15 @@ def evaluate_access_request(
                 s.device_id,
                 s.status,
                 s.expires_at,
-                d.status
+                d.status,
+                u.is_active
             FROM sessions s
             JOIN devices d
               ON d.organisation_id = s.organisation_id
              AND d.id = s.device_id
+            JOIN users u
+              ON u.organisation_id = s.organisation_id
+             AND u.id = s.user_id
             WHERE s.organisation_id = %s
               AND s.id = %s
             """,
@@ -49,7 +53,14 @@ def evaluate_access_request(
             "reason": "Session not found",
         }
 
-    user_id, device_id, session_status, expires_at, device_status = session
+    (
+        user_id,
+        device_id,
+        session_status,
+        expires_at,
+        device_status,
+        user_is_active,
+    ) = session
 
     if session_status != "active":
         return {
@@ -57,6 +68,14 @@ def evaluate_access_request(
             "risk_score": 0,
             "decision": "deny",
             "reason": "Session is not active",
+        }
+
+    if not user_is_active:
+        return {
+            "allowed": False,
+            "risk_score": 0,
+            "decision": "deny",
+            "reason": "User account is inactive",
         }
 
     if device_status != "active":
@@ -68,9 +87,7 @@ def evaluate_access_request(
         }
 
     with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT CURRENT_TIMESTAMP"
-        )
+        cursor.execute("SELECT CURRENT_TIMESTAMP")
         current_time = cursor.fetchone()[0]
 
     if expires_at <= current_time:
@@ -108,8 +125,6 @@ def evaluate_access_request(
     result = calculate_risk(signals)
 
     decision = result["decision"]
-
-    # Only low-risk requests are automatically allowed.
     allowed = decision in {"allow", "monitor"}
 
     record_security_event(
@@ -127,17 +142,18 @@ def evaluate_access_request(
         },
     )
 
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            UPDATE sessions
-            SET last_activity = CURRENT_TIMESTAMP
-            WHERE organisation_id = %s
-              AND id = %s
-              AND status = 'active'
-            """,
-            (organisation_id, session_id),
-        )
+    if allowed:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE sessions
+                SET last_activity = CURRENT_TIMESTAMP
+                WHERE organisation_id = %s
+                  AND id = %s
+                  AND status = 'active'
+                """,
+                (organisation_id, session_id),
+            )
 
     return {
         "allowed": allowed,

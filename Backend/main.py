@@ -3,6 +3,7 @@ from uuid import UUID
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
 
 from database import (
     get_connection,
@@ -16,7 +17,6 @@ from database import (
 
 from schemas import (
     DeviceRegistration,
-    SessionCreate,
     ChallengeVerification,
     GatewayEvaluation,
     LoginRequest,
@@ -46,30 +46,57 @@ from demo import run_demo_scenario
 
 from gateway_middleware import AdaptiveTrustMiddleware
 
+
 app = FastAPI(
     title="AdaptiveTrust API",
     description="Continuous Session Security Platform",
     version="1.0.0",
 )
 
+
+# ---------------------------------
+# MIDDLEWARE CONFIGURATION
+# ---------------------------------
+
 app.add_middleware(AdaptiveTrustMiddleware)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 
 # ---------------------------------
 # AUTHENTICATION HELPERS
 # ---------------------------------
 
-def get_bearer_token(authorization):
+def get_bearer_token(authorization: str | None) -> str:
+
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(401, "Session token required")
+        raise HTTPException(
+            status_code=401,
+            detail="Session token required",
+        )
 
     token = authorization[7:].strip()
 
     if not token:
-        raise HTTPException(401, "Invalid session token")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid session token",
+        )
 
     return token
 
-def get_current_user(authorization):
+
+def get_current_user(authorization: str | None) -> dict:
+
     token = get_bearer_token(authorization)
     token_hash = hash_token(token)
 
@@ -101,7 +128,10 @@ def get_current_user(authorization):
             result = cursor.fetchone()
 
     if result is None:
-        raise HTTPException(401, "Invalid or expired session")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired session",
+        )
 
     return {
         "organisation_id": result[0],
@@ -110,16 +140,28 @@ def get_current_user(authorization):
         "role": result[3],
     }
 
-def require_admin(authorization, organisation_id):
+
+def require_admin(
+    authorization: str | None,
+    organisation_id: UUID,
+) -> dict:
+
     user = get_current_user(authorization)
 
     if user["role"] != "admin":
-        raise HTTPException(403, "Administrator access required")
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator access required",
+        )
 
     if user["organisation_id"] != organisation_id:
-        raise HTTPException(403, "Organisation access denied")
+        raise HTTPException(
+            status_code=403,
+            detail="Organisation access denied",
+        )
 
     return user
+
 
 # ---------------------------------
 # BASIC ENDPOINTS
@@ -127,24 +169,35 @@ def require_admin(authorization, organisation_id):
 
 @app.get("/")
 def home():
-    return {"message": "Welcome to AdaptiveTrust"}
+
+    return {
+        "message": "Welcome to AdaptiveTrust"
+    }
+
 
 @app.get("/health")
 def health():
+
     return {
         "status": "healthy",
         "application": "AdaptiveTrust",
     }
 
+
 @app.get("/db-health")
 def database_health():
+
     if check_database():
         return {
             "status": "connected",
             "database": "adaptivetrust",
         }
 
-    raise HTTPException(503, "Database connection failed")
+    raise HTTPException(
+        status_code=503,
+        detail="Database connection failed",
+    )
+
 
 # ---------------------------------
 # AUTHENTICATION
@@ -152,6 +205,7 @@ def database_health():
 
 @app.post("/auth/login")
 def login(data: LoginRequest):
+
     with get_connection() as connection:
         user = authenticate_user(
             connection,
@@ -161,7 +215,10 @@ def login(data: LoginRequest):
         )
 
     if user is None:
-        raise HTTPException(401, "Invalid email or password")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password",
+        )
 
     result = create_session(
         user["organisation_id"],
@@ -171,8 +228,8 @@ def login(data: LoginRequest):
 
     if result is None:
         raise HTTPException(
-            403,
-            "Device is not active or user is not authorised",
+            status_code=403,
+            detail="Device is not active or user is not authorised",
         )
 
     return {
@@ -186,12 +243,14 @@ def login(data: LoginRequest):
         **result,
     }
 
+
 # ---------------------------------
 # DEVICE REGISTRATION
 # ---------------------------------
 
 @app.post("/devices/register", status_code=201)
 def device_registration(device: DeviceRegistration):
+
     try:
         result = register_device(
             device.organisation_id,
@@ -202,7 +261,10 @@ def device_registration(device: DeviceRegistration):
         )
 
         if result is None:
-            raise HTTPException(404, "Active user not found")
+            raise HTTPException(
+                status_code=404,
+                detail="Active user not found",
+            )
 
         device_id, status, registered_at = result
 
@@ -215,11 +277,13 @@ def device_registration(device: DeviceRegistration):
 
     except HTTPException:
         raise
+
     except psycopg.Error as error:
         raise HTTPException(
-            500,
-            "Device registration failed",
+            status_code=500,
+            detail="Device registration failed",
         ) from error
+
 
 # ---------------------------------
 # DEVICE MANAGEMENT
@@ -230,13 +294,18 @@ def list_devices(
     organisation_id: UUID,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+
+    require_admin(
+        authorization,
+        organisation_id,
+    )
 
     with get_connection() as connection:
         return get_organisation_devices(
             connection,
             organisation_id,
         )
+
 
 @app.post(
     "/organisations/{organisation_id}/devices/{device_id}/approve"
@@ -246,7 +315,11 @@ def approve_registered_device(
     device_id: UUID,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+
+    require_admin(
+        authorization,
+        organisation_id,
+    )
 
     with get_connection() as connection:
         approved = approve_device(
@@ -257,11 +330,15 @@ def approve_registered_device(
 
     if not approved:
         raise HTTPException(
-            404,
-            "Pending device not found",
+            status_code=404,
+            detail="Pending device not found",
         )
 
-    return {"message": "Device approved", "device_id": str(device_id)}
+    return {
+        "message": "Device approved",
+        "device_id": str(device_id),
+    }
+
 
 @app.post(
     "/organisations/{organisation_id}/devices/{device_id}/revoke"
@@ -271,7 +348,11 @@ def revoke_registered_device(
     device_id: UUID,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+
+    require_admin(
+        authorization,
+        organisation_id,
+    )
 
     with get_connection() as connection:
         revoked_sessions = revoke_device(
@@ -280,11 +361,18 @@ def revoke_registered_device(
             device_id,
         )
 
+    if revoked_sessions is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Device not found or already revoked",
+        )
+
     return {
-        "message": "Device revocation processed",
+        "message": "Device revoked successfully",
         "device_id": str(device_id),
         "sessions_revoked": revoked_sessions,
     }
+
 
 # ---------------------------------
 # SESSION MANAGEMENT
@@ -294,6 +382,7 @@ def revoke_registered_device(
 def my_sessions(
     authorization: str | None = Header(default=None),
 ):
+
     user = get_current_user(authorization)
 
     with get_connection() as connection:
@@ -303,11 +392,13 @@ def my_sessions(
             user["user_id"],
         )
 
+
 @app.post("/sessions/{session_id}/revoke")
 def revoke_user_session(
     session_id: UUID,
     authorization: str | None = Header(default=None),
 ):
+
     user = get_current_user(authorization)
 
     with get_connection() as connection:
@@ -320,14 +411,15 @@ def revoke_user_session(
 
     if not revoked:
         raise HTTPException(
-            404,
-            "Active session not found",
+            status_code=404,
+            detail="Active session not found",
         )
 
     return {
         "message": "Session revoked",
         "session_id": str(session_id),
     }
+
 
 # ---------------------------------
 # DEVICE CHALLENGE VERIFICATION
@@ -338,21 +430,32 @@ def generate_challenge(
     session_id: UUID,
     authorization: str | None = Header(default=None),
 ):
+
     token = get_bearer_token(authorization)
     user = get_current_user(authorization)
 
     if user["session_id"] != session_id:
-        raise HTTPException(403, "Session access denied")
+        raise HTTPException(
+            status_code=403,
+            detail="Session access denied",
+        )
 
-    result = create_challenge(str(session_id), token)
+    result = create_challenge(
+        str(session_id),
+        token,
+    )
 
     if result is None:
-        raise HTTPException(401, "Invalid or expired session")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired session",
+        )
 
     return {
         "message": "Challenge generated",
         **result,
     }
+
 
 @app.post("/sessions/{session_id}/verify")
 def verify_challenge(
@@ -360,11 +463,15 @@ def verify_challenge(
     data: ChallengeVerification,
     authorization: str | None = Header(default=None),
 ):
+
     token = get_bearer_token(authorization)
     user = get_current_user(authorization)
 
     if user["session_id"] != session_id:
-        raise HTTPException(403, "Session access denied")
+        raise HTTPException(
+            status_code=403,
+            detail="Session access denied",
+        )
 
     verified = verify_device_challenge(
         str(session_id),
@@ -375,14 +482,15 @@ def verify_challenge(
 
     if not verified:
         raise HTTPException(
-            401,
-            "Invalid, expired, or already-used challenge",
+            status_code=401,
+            detail="Invalid, expired, or already-used challenge",
         )
 
     return {
         "message": "Device challenge verified",
         "verified": True,
     }
+
 
 # ---------------------------------
 # GATEWAY
@@ -393,13 +501,20 @@ def gateway_evaluate(
     request: GatewayEvaluation,
     authorization: str | None = Header(default=None),
 ):
+
     user = get_current_user(authorization)
 
     if request.organisation_id != user["organisation_id"]:
-        raise HTTPException(403, "Organisation access denied")
+        raise HTTPException(
+            status_code=403,
+            detail="Organisation access denied",
+        )
 
     if request.session_id != user["session_id"]:
-        raise HTTPException(403, "Session access denied")
+        raise HTTPException(
+            status_code=403,
+            detail="Session access denied",
+        )
 
     with get_connection() as connection:
         return evaluate_access_request(
@@ -408,6 +523,7 @@ def gateway_evaluate(
             session_id=user["session_id"],
             signals=request.signals,
         )
+
 
 # ---------------------------------
 # DASHBOARD
@@ -418,7 +534,11 @@ def dashboard_summary(
     organisation_id: UUID,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+
+    require_admin(
+        authorization,
+        organisation_id,
+    )
 
     with get_connection() as connection:
         return get_dashboard_summary(
@@ -426,13 +546,18 @@ def dashboard_summary(
             organisation_id,
         )
 
+
 @app.get("/dashboard/{organisation_id}/events")
 def dashboard_events(
     organisation_id: UUID,
     limit: int = 20,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+
+    require_admin(
+        authorization,
+        organisation_id,
+    )
 
     with get_connection() as connection:
         return get_dashboard_events(
@@ -440,6 +565,7 @@ def dashboard_events(
             organisation_id,
             limit,
         )
+
 
 # ---------------------------------
 # DEMONSTRATION
@@ -451,18 +577,30 @@ def demo_scenario(
     session_id: UUID,
     authorization: str | None = Header(default=None),
 ):
+
     user = get_current_user(authorization)
 
     if user["role"] != "admin":
-        raise HTTPException(403, "Administrator access required")
-
-    with get_connection() as connection:
-        return run_demo_scenario(
-            connection,
-            user["organisation_id"],
-            session_id,
-            scenario,
+        raise HTTPException(
+            status_code=403,
+            detail="Administrator access required",
         )
+
+    try:
+        with get_connection() as connection:
+            return run_demo_scenario(
+                connection,
+                user["organisation_id"],
+                session_id,
+                scenario,
+            )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
+
 
 # ---------------------------------
 # PROTECTED HOSPITAL APPLICATION
@@ -470,6 +608,7 @@ def demo_scenario(
 
 @app.get("/protected/hospital-records")
 def hospital_records():
+
     return {
         "message": "Access granted by AdaptiveTrust",
         "application": "Demo Hospital Records",

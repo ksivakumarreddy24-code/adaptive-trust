@@ -1,9 +1,9 @@
 
-
 from uuid import UUID
 from typing import Any
 
 from security_events import get_recent_security_events
+
 
 def get_dashboard_summary(
     connection: Any,
@@ -21,6 +21,10 @@ def get_dashboard_summary(
                 ),
                 COUNT(*) FILTER (
                     WHERE status = 'expired'
+                       OR (
+                           status = 'active'
+                           AND expires_at <= CURRENT_TIMESTAMP
+                       )
                 ),
                 COUNT(*) FILTER (
                     WHERE status = 'revoked'
@@ -30,6 +34,7 @@ def get_dashboard_summary(
             """,
             (organisation_id,),
         )
+
         session_counts = cursor.fetchone()
 
         cursor.execute(
@@ -44,6 +49,7 @@ def get_dashboard_summary(
             """,
             (organisation_id,),
         )
+
         device_counts = cursor.fetchone()
 
         cursor.execute(
@@ -53,13 +59,16 @@ def get_dashboard_summary(
                 COUNT(*) FILTER (WHERE decision = 'allow'),
                 COUNT(*) FILTER (WHERE decision = 'monitor'),
                 COUNT(*) FILTER (WHERE decision = 'step_up'),
-                COUNT(*) FILTER (WHERE decision IN ('restrict', 'deny', 'revoke'))
+                COUNT(*) FILTER (
+                    WHERE decision IN ('restrict', 'deny', 'revoke')
+                )
             FROM security_events
             WHERE organisation_id = %s
               AND created_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
             """,
             (organisation_id,),
         )
+
         event_counts = cursor.fetchone()
 
     return {
@@ -82,6 +91,7 @@ def get_dashboard_summary(
             "restricted_or_denied": event_counts[4],
         },
     }
+
 
 def get_dashboard_events(
     connection: Any,
