@@ -1,486 +1,449 @@
 
-from uuid import UUID
-
-import psycopg
 from fastapi import FastAPI, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from typing import Optional
+from datetime import datetime
+import functions
+import uuid
 
-from database import (
-    get_connection,
-    check_database,
-    register_device,
-    create_session,
-    create_challenge,
-    verify_device_challenge,
-    hash_token,
-)
-
-from schemas import (
-    DeviceRegistration,
-    SessionCreate,
-    ChallengeVerification,
-    GatewayEvaluation,
-    LoginRequest,
-)
-
-from auth import authenticate_user
-
-from sessions import (
-    get_user_sessions,
-    revoke_session,
-)
-
-from devices import (
-    get_organisation_devices,
-    approve_device,
-    revoke_device,
-)
-
-from gateway import evaluate_access_request
-
-from dashboard import (
-    get_dashboard_summary,
-    get_dashboard_events,
-)
-
-from demo import run_demo_scenario
-
-from gateway_middleware import AdaptiveTrustMiddleware
 
 app = FastAPI(
-    title="AdaptiveTrust API",
-    description="Continuous Session Security Platform",
-    version="1.0.0",
+    title="AdaptiveTrust Hospital Security API",
+    description="Continuous Session Security and Adaptive Access Platform"
 )
 
-app.add_middleware(AdaptiveTrustMiddleware)
 
-# ---------------------------------
-# AUTHENTICATION HELPERS
-# ---------------------------------
+# CORS CONFIGURATION
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-def get_bearer_token(authorization):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(401, "Session token required")
 
-    token = authorization[7:].strip()
+ROLES = ["doctor", "staff", "admin", "super_admin"]
+
+
+# AUTHORIZATION FUNCTION
+# Here, the token is the session_id returned during login.
+def authorize(token, allowed_roles):
 
     if not token:
-        raise HTTPException(401, "Invalid session token")
+        raise HTTPException(
+            status_code=401,
+            detail="Token is required"
+        )
 
-    return token
+    db = functions.Session()
 
-def get_current_user(authorization):
-    token = get_bearer_token(authorization)
-    token_hash = hash_token(token)
+    session = db.query(functions.Sessions).filter(
+        functions.Sessions.id == token,
+        functions.Sessions.active == 1
+    ).first()
 
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT
-                    s.organisation_id,
-                    s.user_id,
-                    s.id,
-                    u.role
-                FROM sessions s
-                JOIN users u
-                  ON u.id = s.user_id
-                 AND u.organisation_id = s.organisation_id
-                JOIN devices d
-                  ON d.id = s.device_id
-                 AND d.organisation_id = s.organisation_id
-                WHERE s.token_hash = %s
-                  AND s.status = 'active'
-                  AND s.expires_at > CURRENT_TIMESTAMP
-                  AND u.is_active = TRUE
-                  AND d.status = 'active'
-                """,
-                (token_hash,),
-            )
+    if not session:
+        db.close()
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired session"
+        )
 
-            result = cursor.fetchone()
+    user = db.query(functions.Users).filter(
+        functions.Users.id == session.user_id
+    ).first()
 
-    if result is None:
-        raise HTTPException(401, "Invalid or expired session")
+    if not user:
+        db.close()
+        raise HTTPException(
+            status_code=401,
+            detail="User not found"
+        )
 
-    return {
-        "organisation_id": result[0],
-        "user_id": result[1],
-        "session_id": result[2],
-        "role": result[3],
+    payload = {
+        "user_id": user.id,
+        "name": user.name,
+        "role": user.role
     }
 
-def require_admin(authorization, organisation_id):
-    user = get_current_user(authorization)
+    db.close()
 
-    if user["role"] != "admin":
-        raise HTTPException(403, "Administrator access required")
+    if payload["role"] not in allowed_roles:
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to do this"
+        )
 
-    if user["organisation_id"] != organisation_id:
-        raise HTTPException(403, "Organisation access denied")
+    return payload
 
-    return user
 
-# ---------------------------------
-# BASIC ENDPOINTS
-# ---------------------------------
+# PYDANTIC MODELS
 
-@app.get("/")
-def home():
-    return {"message": "Welcome to AdaptiveTrust"}
+class Register(BaseModel):
+    name: str = Field(min_length=1)
+    email: str
+    password: str = Field(min_length=8)
 
-@app.get("/health")
-def health():
-    return {
-        "status": "healthy",
-        "application": "AdaptiveTrust",
-    }
 
-@app.get("/db-health")
-def database_health():
-    if check_database():
+class Login(BaseModel):
+    email: str
+    password: str
+    device_id: str = "hospital-tablet"
+
+
+class RoleUpdate(BaseModel):
+    role: str
+
+
+class PatientCreate(BaseModel):
+    name: str
+    age: int = Field(gt=0, le=120)
+    diagnosis: str
+    doctor_id: int
+
+
+class PatientUpdate(BaseModel):
+    name: Optional[str] = None
+    age: Optional[int] = Field(default=None, gt=0, le=120)
+    diagnosis: Optional[str] = None
+
+
+class RiskCheck(BaseModel):
+    user_id: int
+    activity: str
+
+
+# E1 - REGISTER USER
+@app.post("/register")
+def register(data: Register):
+
+    if functions.register_user(
+        data.name,
+        data.email,
+        data.password
+    ):
         return {
-            "status": "connected",
-            "database": "adaptivetrust",
+            "message": "User registered successfully"
         }
 
-    raise HTTPException(503, "Database connection failed")
-
-# ---------------------------------
-# AUTHENTICATION
-# ---------------------------------
-
-@app.post("/auth/login")
-def login(data: LoginRequest):
-    with get_connection() as connection:
-        user = authenticate_user(
-            connection,
-            data.organisation_id,
-            data.email,
-            data.password,
-        )
-
-    if user is None:
-        raise HTTPException(401, "Invalid email or password")
-
-    result = create_session(
-        user["organisation_id"],
-        user["user_id"],
-        data.device_id,
+    raise HTTPException(
+        status_code=400,
+        detail="User already exists"
     )
 
-    if result is None:
+
+# E2 - LOGIN
+@app.post("/login")
+def login(data: Login):
+
+    user = functions.login_user(
+        data.email,
+        data.password
+    )
+
+    if not user:
         raise HTTPException(
-            403,
-            "Device is not active or user is not authorised",
+            status_code=401,
+            detail="Invalid email or password"
         )
+
+    session_id = str(uuid.uuid4())
+
+    db = functions.Session()
+
+    new_session = functions.Sessions(
+        id=session_id,
+        user_id=user["id"],
+        active=1,
+        device_id=data.device_id
+    )
+
+    db.add(new_session)
+    db.commit()
+    db.close()
 
     return {
         "message": "Login successful",
-        "user": {
-            "user_id": str(user["user_id"]),
-            "name": user["full_name"],
-            "email": user["email"],
-            "role": user["role"],
-        },
-        **result,
+        "session_id": session_id,
+        "user": user
     }
 
-# ---------------------------------
-# DEVICE REGISTRATION
-# ---------------------------------
 
-@app.post("/devices/register", status_code=201)
-def device_registration(device: DeviceRegistration):
-    try:
-        result = register_device(
-            device.organisation_id,
-            device.user_id,
-            device.device_name,
-            device.device_type,
-            device.public_key,
-        )
+# E3 - GET ALL USERS
+@app.get("/users")
+def get_users(token=Header(None)):
 
-        if result is None:
-            raise HTTPException(404, "Active user not found")
+    authorize(token, ["admin", "super_admin"])
 
-        device_id, status, registered_at = result
+    return functions.get_all_users()
 
-        return {
-            "message": "Device registration submitted",
-            "device_id": str(device_id),
-            "status": status,
-            "registered_at": registered_at,
-        }
 
-    except HTTPException:
-        raise
-    except psycopg.Error as error:
+# E4 - GET USER BY ID
+@app.get("/users/{user_id}")
+def get_user(user_id: int, token=Header(None)):
+
+    authorize(token, ["admin", "super_admin"])
+
+    response = functions.get_user(user_id)
+
+    if response is None:
         raise HTTPException(
-            500,
-            "Device registration failed",
-        ) from error
-
-# ---------------------------------
-# DEVICE MANAGEMENT
-# ---------------------------------
-
-@app.get("/organisations/{organisation_id}/devices")
-def list_devices(
-    organisation_id: UUID,
-    authorization: str | None = Header(default=None),
-):
-    require_admin(authorization, organisation_id)
-
-    with get_connection() as connection:
-        return get_organisation_devices(
-            connection,
-            organisation_id,
+            status_code=404,
+            detail="User not found"
         )
 
-@app.post(
-    "/organisations/{organisation_id}/devices/{device_id}/approve"
-)
-def approve_registered_device(
-    organisation_id: UUID,
-    device_id: UUID,
-    authorization: str | None = Header(default=None),
+    return response
+
+
+# E5 - UPDATE USER ROLE
+@app.patch("/users/{user_id}/role")
+def update_role(
+    user_id: int,
+    data: RoleUpdate,
+    token=Header(None)
 ):
-    require_admin(authorization, organisation_id)
 
-    with get_connection() as connection:
-        approved = approve_device(
-            connection,
-            organisation_id,
-            device_id,
-        )
+    authorize(token, ["super_admin"])
 
-    if not approved:
+    if data.role not in ROLES:
         raise HTTPException(
-            404,
-            "Pending device not found",
+            status_code=422,
+            detail="Invalid role"
         )
 
-    return {"message": "Device approved", "device_id": str(device_id)}
-
-@app.post(
-    "/organisations/{organisation_id}/devices/{device_id}/revoke"
-)
-def revoke_registered_device(
-    organisation_id: UUID,
-    device_id: UUID,
-    authorization: str | None = Header(default=None),
-):
-    require_admin(authorization, organisation_id)
-
-    with get_connection() as connection:
-        revoked_sessions = revoke_device(
-            connection,
-            organisation_id,
-            device_id,
-        )
-
-    return {
-        "message": "Device revocation processed",
-        "device_id": str(device_id),
-        "sessions_revoked": revoked_sessions,
-    }
-
-# ---------------------------------
-# SESSION MANAGEMENT
-# ---------------------------------
-
-@app.get("/sessions/me")
-def my_sessions(
-    authorization: str | None = Header(default=None),
-):
-    user = get_current_user(authorization)
-
-    with get_connection() as connection:
-        return get_user_sessions(
-            connection,
-            user["organisation_id"],
-            user["user_id"],
-        )
-
-@app.post("/sessions/{session_id}/revoke")
-def revoke_user_session(
-    session_id: UUID,
-    authorization: str | None = Header(default=None),
-):
-    user = get_current_user(authorization)
-
-    with get_connection() as connection:
-        revoked = revoke_session(
-            connection,
-            user["organisation_id"],
-            session_id,
-            user_id=user["user_id"],
-        )
-
-    if not revoked:
-        raise HTTPException(
-            404,
-            "Active session not found",
-        )
-
-    return {
-        "message": "Session revoked",
-        "session_id": str(session_id),
-    }
-
-# ---------------------------------
-# DEVICE CHALLENGE VERIFICATION
-# ---------------------------------
-
-@app.post("/sessions/{session_id}/challenge")
-def generate_challenge(
-    session_id: UUID,
-    authorization: str | None = Header(default=None),
-):
-    token = get_bearer_token(authorization)
-    user = get_current_user(authorization)
-
-    if user["session_id"] != session_id:
-        raise HTTPException(403, "Session access denied")
-
-    result = create_challenge(str(session_id), token)
-
-    if result is None:
-        raise HTTPException(401, "Invalid or expired session")
-
-    return {
-        "message": "Challenge generated",
-        **result,
-    }
-
-@app.post("/sessions/{session_id}/verify")
-def verify_challenge(
-    session_id: UUID,
-    data: ChallengeVerification,
-    authorization: str | None = Header(default=None),
-):
-    token = get_bearer_token(authorization)
-    user = get_current_user(authorization)
-
-    if user["session_id"] != session_id:
-        raise HTTPException(403, "Session access denied")
-
-    verified = verify_device_challenge(
-        str(session_id),
-        token,
-        data.nonce,
-        data.signature,
+    response = functions.update_role(
+        user_id,
+        data.role
     )
 
-    if not verified:
+    if response is None:
         raise HTTPException(
-            401,
-            "Invalid, expired, or already-used challenge",
+            status_code=404,
+            detail="User not found"
         )
 
     return {
-        "message": "Device challenge verified",
-        "verified": True,
+        "message": "Role updated successfully",
+        "user": response
     }
 
-# ---------------------------------
-# GATEWAY
-# ---------------------------------
 
-@app.post("/gateway/evaluate")
-def gateway_evaluate(
-    request: GatewayEvaluation,
-    authorization: str | None = Header(default=None),
-):
-    user = get_current_user(authorization)
+# E6 - LOGOUT
+@app.post("/logout/{session_id}")
+def logout(session_id: str, token=Header(None)):
 
-    if request.organisation_id != user["organisation_id"]:
-        raise HTTPException(403, "Organisation access denied")
+    payload = authorize(
+        token,
+        ["doctor", "staff", "admin", "super_admin"]
+    )
 
-    if request.session_id != user["session_id"]:
-        raise HTTPException(403, "Session access denied")
-
-    with get_connection() as connection:
-        return evaluate_access_request(
-            connection=connection,
-            organisation_id=user["organisation_id"],
-            session_id=user["session_id"],
-            signals=request.signals,
+    if token != session_id and payload["role"] not in [
+        "admin", "super_admin"
+    ]:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot logout another user's session"
         )
 
-# ---------------------------------
-# DASHBOARD
-# ---------------------------------
+    response = functions.logout_user(session_id)
 
-@app.get("/dashboard/{organisation_id}/summary")
-def dashboard_summary(
-    organisation_id: UUID,
-    authorization: str | None = Header(default=None),
-):
-    require_admin(authorization, organisation_id)
-
-    with get_connection() as connection:
-        return get_dashboard_summary(
-            connection,
-            organisation_id,
+    if not response:
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found"
         )
 
-@app.get("/dashboard/{organisation_id}/events")
-def dashboard_events(
-    organisation_id: UUID,
-    limit: int = 20,
-    authorization: str | None = Header(default=None),
-):
-    require_admin(authorization, organisation_id)
-
-    with get_connection() as connection:
-        return get_dashboard_events(
-            connection,
-            organisation_id,
-            limit,
-        )
-
-# ---------------------------------
-# DEMONSTRATION
-# ---------------------------------
-
-@app.post("/demo/{scenario}")
-def demo_scenario(
-    scenario: str,
-    session_id: UUID,
-    authorization: str | None = Header(default=None),
-):
-    user = get_current_user(authorization)
-
-    if user["role"] != "admin":
-        raise HTTPException(403, "Administrator access required")
-
-    with get_connection() as connection:
-        return run_demo_scenario(
-            connection,
-            user["organisation_id"],
-            session_id,
-            scenario,
-        )
-
-# ---------------------------------
-# PROTECTED HOSPITAL APPLICATION
-# ---------------------------------
-
-@app.get("/protected/hospital-records")
-def hospital_records():
     return {
-        "message": "Access granted by AdaptiveTrust",
-        "application": "Demo Hospital Records",
-        "records": [
-            {
-                "record_id": "PATIENT-001",
-                "description": "Demo patient record",
-            },
-            {
-                "record_id": "PATIENT-002",
-                "description": "Demo patient record",
-            },
-        ],
+        "message": "Logged out successfully"
+    }
+
+
+# E7 - GET ALL SESSIONS
+@app.get("/sessions")
+def get_sessions(token=Header(None)):
+
+    authorize(token, ["admin", "super_admin"])
+
+    return functions.get_all_sessions()
+
+
+# E8 - REVOKE SESSION
+@app.post("/sessions/{session_id}/revoke")
+def revoke_session(session_id: str, token=Header(None)):
+
+    authorize(token, ["admin", "super_admin"])
+
+    response = functions.revoke_session(session_id)
+
+    if not response:
+        raise HTTPException(
+            status_code=404,
+            detail="Session not found"
+        )
+
+    return {
+        "message": "Session revoked successfully"
+    }
+
+
+# E9 - ADD PATIENT
+@app.post("/patients")
+def add_patient(
+    data: PatientCreate,
+    token=Header(None)
+):
+
+    payload = authorize(
+        token,
+        ["doctor", "admin", "super_admin"]
+    )
+
+    doctor_id = data.doctor_id
+
+    if payload["role"] == "doctor":
+        doctor_id = payload["user_id"]
+
+    response = functions.add_patient(
+        data.name,
+        data.age,
+        data.diagnosis,
+        doctor_id
+    )
+
+    return {
+        "message": "Patient added successfully",
+        "patient": response
+    }
+
+
+# E10 - GET ALL PATIENTS
+@app.get("/patients")
+def get_patients(token=Header(None)):
+
+    authorize(
+        token,
+        ["doctor", "staff", "admin", "super_admin"]
+    )
+
+    return functions.get_all_patients()
+
+
+# E11 - GET PATIENT BY ID
+@app.get("/patients/{patient_id}")
+def get_patient(patient_id: int, token=Header(None)):
+
+    authorize(
+        token,
+        ["doctor", "staff", "admin", "super_admin"]
+    )
+
+    response = functions.get_patient(patient_id)
+
+    if response is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Patient not found"
+        )
+
+    return response
+
+
+# E12 - UPDATE PATIENT
+@app.patch("/patients/{patient_id}")
+def update_patient(
+    patient_id: int,
+    data: PatientUpdate,
+    token=Header(None)
+):
+
+    authorize(
+        token,
+        ["doctor", "admin", "super_admin"]
+    )
+
+    if not any([
+        data.name is not None,
+        data.age is not None,
+        data.diagnosis is not None
+    ]):
+        raise HTTPException(
+            status_code=422,
+            detail="Provide at least one field to update"
+        )
+
+    response = functions.update_patient(
+        patient_id,
+        data.name,
+        data.age,
+        data.diagnosis
+    )
+
+    if response is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Patient not found"
+        )
+
+    return {
+        "message": "Patient updated successfully",
+        "patient": response
+    }
+
+
+# E13 - SECURITY RISK CHECK
+@app.post("/security/check")
+def security_check(
+    data: RiskCheck,
+    token=Header(None)
+):
+
+    payload = authorize(
+        token,
+        ["doctor", "staff", "admin", "super_admin"]
+    )
+
+    if payload["user_id"] != data.user_id and payload["role"] not in [
+        "admin", "super_admin"
+    ]:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot check another user's activity"
+        )
+
+    response = functions.check_risk(
+        data.user_id,
+        data.activity
+    )
+
+    return response
+
+
+# E14 - GET SECURITY ALERTS
+@app.get("/security/alerts")
+def security_alerts(token=Header(None)):
+
+    authorize(token, ["admin", "super_admin"])
+
+    return functions.get_alerts()
+
+
+# E15 - ADMIN DASHBOARD
+@app.get("/admin/dashboard")
+def admin_dashboard(token=Header(None)):
+
+    authorize(token, ["admin", "super_admin"])
+
+    return functions.get_dashboard()
+
+
+# HOME
+@app.get("/")
+def home():
+
+    return {
+        "message": "Welcome to AdaptiveTrust Hospital Security API"
     }

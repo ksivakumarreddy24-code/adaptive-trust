@@ -1,0 +1,365 @@
+# E1 - REGISTER USER
+def register_user(name, email, password):
+    session = Session()
+
+    existing = session.query(Users).filter(Users.email == email).first()
+
+    if existing:
+        session.close()
+        return None
+
+    user = Users(
+        name=name,
+        email=email,
+        password=hash_password(password),
+        role="doctor"
+    )
+
+    session.add(user)
+    session.commit()
+
+    result = {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role
+    }
+
+    session.close()
+    return result
+
+
+# E2 - LOGIN USER
+def login_user(email, password):
+    session = Session()
+
+    user = session.query(Users).filter(
+        Users.email == email
+    ).first()
+
+    if not user or not verify_password(password, user.password):
+        session.close()
+        return None
+
+    result = {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role
+    }
+
+    session.close()
+    return result
+
+
+# E3 - GET ALL USERS
+def get_all_users():
+    session = Session()
+
+    users = session.query(Users).all()
+
+    result = [
+        {
+            "id": u.id,
+            "name": u.name,
+            "email": u.email,
+            "role": u.role
+        }
+        for u in users
+    ]
+
+    session.close()
+    return result
+
+
+# E4 - GET USER BY ID
+def get_user(user_id):
+    session = Session()
+
+    user = session.query(Users).filter(
+        Users.id == user_id
+    ).first()
+
+    if not user:
+        session.close()
+        return None
+
+    result = {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "role": user.role
+    }
+
+    session.close()
+    return result
+
+
+# E5 - UPDATE USER ROLE
+def update_role(user_id, role):
+    session = Session()
+
+    user = session.query(Users).filter(
+        Users.id == user_id
+    ).first()
+
+    if not user:
+        session.close()
+        return None
+
+    user.role = role
+    session.commit()
+
+    result = {
+        "id": user.id,
+        "name": user.name,
+        "role": user.role
+    }
+
+    session.close()
+    return result
+
+
+# E6 - LOGOUT SESSION
+def logout_user(session_id):
+    session = Session()
+
+    record = session.query(Sessions).filter(
+        Sessions.id == session_id
+    ).first()
+
+    if not record:
+        session.close()
+        return False
+
+    record.active = 0
+    session.commit()
+    session.close()
+
+    return True
+
+
+# E7 - GET ALL SESSIONS
+def get_all_sessions():
+    session = Session()
+
+    records = session.query(Sessions).all()
+
+    result = [
+        {
+            "id": s.id,
+            "user_id": s.user_id,
+            "active": s.active,
+            "device_id": s.device_id
+        }
+        for s in records
+    ]
+
+    session.close()
+    return result
+
+
+# E8 - REVOKE SESSION
+def revoke_session(session_id):
+    return logout_user(session_id)
+
+
+# E9 - ADD PATIENT
+def add_patient(name, age, diagnosis, doctor_id):
+    session = Session()
+
+    patient = Patients(
+        name=name,
+        age=age,
+        diagnosis=diagnosis,
+        doctor_id=doctor_id
+    )
+
+    session.add(patient)
+    session.commit()
+
+    result = {
+        "id": patient.id,
+        "name": patient.name,
+        "age": patient.age,
+        "diagnosis": patient.diagnosis,
+        "doctor_id": patient.doctor_id
+    }
+
+    session.close()
+    return result
+
+
+# E10 - GET ALL PATIENTS
+def get_all_patients():
+    session = Session()
+
+    patients = session.query(Patients).all()
+
+    result = [
+        {
+            "id": p.id,
+            "name": p.name,
+            "age": p.age,
+            "diagnosis": p.diagnosis,
+            "doctor_id": p.doctor_id
+        }
+        for p in patients
+    ]
+
+    session.close()
+    return result
+
+
+# E11 - GET PATIENT BY ID
+def get_patient(patient_id):
+    session = Session()
+
+    patient = session.query(Patients).filter(
+        Patients.id == patient_id
+    ).first()
+
+    if not patient:
+        session.close()
+        return None
+
+    result = {
+        "id": patient.id,
+        "name": patient.name,
+        "age": patient.age,
+        "diagnosis": patient.diagnosis,
+        "doctor_id": patient.doctor_id
+    }
+
+    session.close()
+    return result
+
+
+# E12 - UPDATE PATIENT
+def update_patient(patient_id, name=None, age=None, diagnosis=None):
+    session = Session()
+
+    patient = session.query(Patients).filter(
+        Patients.id == patient_id
+    ).first()
+
+    if not patient:
+        session.close()
+        return None
+
+    if name is not None:
+        patient.name = name
+
+    if age is not None:
+        patient.age = age
+
+    if diagnosis is not None:
+        patient.diagnosis = diagnosis
+
+    session.commit()
+
+    result = {
+        "id": patient.id,
+        "name": patient.name,
+        "age": patient.age,
+        "diagnosis": patient.diagnosis,
+        "doctor_id": patient.doctor_id
+    }
+
+    session.close()
+    return result
+
+
+# E13 - CHECK SECURITY RISK
+def check_risk(user_id, activity):
+    session = Session()
+
+    if activity == "unusual_access":
+        risk_score = 40
+        decision = "STEP-UP"
+
+    elif activity == "restricted_data":
+        risk_score = 70
+        decision = "RESTRICT"
+
+    elif activity == "multiple_failed_attempts":
+        risk_score = 90
+        decision = "RESTRICT"
+
+    else:
+        risk_score = 0
+        decision = "ALLOW"
+
+    alert = Alerts(
+        user_id=user_id,
+        message=activity,
+        risk_score=risk_score,
+        decision=decision,
+        created_at=str(datetime.now())
+    )
+
+    session.add(alert)
+    session.commit()
+
+    result = {
+        "user_id": user_id,
+        "activity": activity,
+        "risk_score": risk_score,
+        "decision": decision
+    }
+
+    session.close()
+    return result
+
+
+# E14 - GET SECURITY ALERTS
+def get_alerts():
+    session = Session()
+
+    alerts = session.query(Alerts).all()
+
+    result = [
+        {
+            "id": a.id,
+            "user_id": a.user_id,
+            "message": a.message,
+            "risk_score": a.risk_score,
+            "decision": a.decision,
+            "created_at": a.created_at
+        }
+        for a in alerts
+    ]
+
+    session.close()
+    return result
+
+
+# E15 - ADMIN DASHBOARD
+def get_dashboard():
+    session = Session()
+
+    total_users = session.query(Users).count()
+
+    total_doctors = session.query(Users).filter(
+        Users.role == "doctor"
+    ).count()
+
+    total_patients = session.query(Patients).count()
+
+    active_sessions = session.query(Sessions).filter(
+        Sessions.active == 1
+    ).count()
+
+    total_alerts = session.query(Alerts).count()
+
+    result = {
+        "total_users": total_users,
+        "total_doctors": total_doctors,
+        "total_patients": total_patients,
+        "active_sessions": active_sessions,
+        "total_alerts": total_alerts
+    }
+
+    session.close()
+    return result
+
