@@ -39,10 +39,11 @@ class AdaptiveTrustMiddleware(BaseHTTPMiddleware):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT organisation_id, id
+                       SELECT organisation_id, id
                         FROM sessions
                         WHERE token_hash = %s
-                          AND status = 'active'
+                            AND status = 'active'
+                            AND expires_at > CURRENT_TIMESTAMP
                         """,
                         (token_hash,),
                     )

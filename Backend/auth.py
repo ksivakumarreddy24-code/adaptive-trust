@@ -61,7 +61,7 @@ def authenticate_user(
             password_hash,
             password,
         )
-    except (VerificationError, InvalidHashError):
+    except (VerificationError, InvalidHashError, TypeError):
         return None
 
     if not password_valid:

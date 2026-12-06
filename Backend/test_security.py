@@ -29,3 +29,8 @@ wrong_result = verify_challenge(
 )
 
 print("Wrong challenge accepted:", wrong_result)
+
+if result and not wrong_result:
+    print("Security test passed.")
+else:
+    print("Security test failed.")

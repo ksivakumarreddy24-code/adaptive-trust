@@ -1,336 +1,220 @@
---
--- PostgreSQL database dump
---
 
-\restrict JDMaUkhrUzJiBQQpVEfD9CRvn6KwB9mgCEGhunP7L9as8sT3yC8LoAKXQe363kv
+-- ============================================
+-- AdaptiveTrust Database Schema
+-- PostgreSQL 18
+-- ============================================
 
--- Dumped from database version 18.7
--- Dumped by pg_dump version 18.7
+-- IMPORTANT:
+-- This script is intended for a NEW, EMPTY database.
+-- Do not execute it on your existing database.
 
-SET statement_timeout = 0;
-SET lock_timeout = 0;
-SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
-SET client_encoding = 'UTF8';
-SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
-SET check_function_bodies = false;
-SET xmloption = content;
-SET client_min_messages = warning;
-SET row_security = off;
+-- ============================================
+-- 1. Organisations
+-- ============================================
 
-SET default_tablespace = '';
-
-SET default_table_access_method = heap;
-
---
--- Name: challenges; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.challenges (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    organisation_id uuid NOT NULL,
-    session_id uuid NOT NULL,
-    device_id uuid NOT NULL,
-    nonce_hash text NOT NULL,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    expires_at timestamp with time zone NOT NULL,
-    used_at timestamp with time zone
+CREATE TABLE organisations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(150) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 
---
--- Name: devices; Type: TABLE; Schema: public; Owner: -
---
+-- ============================================
+-- 2. Users
+-- ============================================
 
-CREATE TABLE public.devices (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    organisation_id uuid NOT NULL,
-    user_id uuid NOT NULL,
-    device_name character varying(150) NOT NULL,
-    device_type character varying(20) NOT NULL,
-    public_key text,
-    status character varying(20) DEFAULT 'pending'::character varying,
-    registered_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    last_seen timestamp with time zone,
-    CONSTRAINT devices_device_type_check CHECK (((device_type)::text = ANY ((ARRAY['browser'::character varying, 'android'::character varying])::text[]))),
-    CONSTRAINT devices_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'active'::character varying, 'revoked'::character varying])::text[])))
+CREATE TABLE users (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    organisation_id UUID NOT NULL
+        REFERENCES organisations(id),
+
+    full_name VARCHAR(150) NOT NULL,
+    email VARCHAR(255) NOT NULL,
+    password_hash TEXT NOT NULL,
+
+    role VARCHAR(20) NOT NULL
+        CHECK (role IN ('admin', 'doctor', 'employee')),
+
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uq_users_org_id
+        UNIQUE (organisation_id, id),
+
+    CONSTRAINT uq_users_org_email
+        UNIQUE (organisation_id, email)
 );
 
 
---
--- Name: organisations; Type: TABLE; Schema: public; Owner: -
---
+-- ============================================
+-- 3. Registered Devices
+-- ============================================
 
-CREATE TABLE public.organisations (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    name character varying(150) NOT NULL,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE devices (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    organisation_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+
+    device_name VARCHAR(150) NOT NULL,
+
+    device_type VARCHAR(20) NOT NULL
+        CHECK (device_type IN ('browser', 'android')),
+
+    public_key TEXT,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'active', 'revoked')),
+
+    registered_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen TIMESTAMPTZ,
+
+    CONSTRAINT uq_devices_org_id
+        UNIQUE (organisation_id, id),
+
+    CONSTRAINT fk_devices_user
+        FOREIGN KEY (organisation_id, user_id)
+        REFERENCES users(organisation_id, id)
 );
 
 
---
--- Name: security_events; Type: TABLE; Schema: public; Owner: -
---
+-- ============================================
+-- 4. Sessions
+-- ============================================
 
-CREATE TABLE public.security_events (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    organisation_id uuid NOT NULL,
-    user_id uuid,
-    device_id uuid,
-    session_id uuid,
-    event_type character varying(100) NOT NULL,
-    risk_score integer,
-    decision character varying(20),
-    details jsonb DEFAULT '{}'::jsonb,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT security_events_decision_check CHECK (((decision)::text = ANY ((ARRAY['allow'::character varying, 'monitor'::character varying, 'step_up'::character varying, 'restrict'::character varying, 'deny'::character varying, 'revoke'::character varying])::text[]))),
-    CONSTRAINT security_events_risk_score_check CHECK (((risk_score >= 0) AND (risk_score <= 100)))
+CREATE TABLE sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    organisation_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    device_id UUID NOT NULL,
+
+    token_hash TEXT NOT NULL UNIQUE,
+
+    status VARCHAR(20) NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'expired', 'revoked')),
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_activity TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+
+    CONSTRAINT uq_sessions_org_id
+        UNIQUE (organisation_id, id),
+
+    -- Required for the challenge composite foreign key.
+    CONSTRAINT uq_sessions_org_id_device
+        UNIQUE (organisation_id, id, device_id),
+
+    CONSTRAINT fk_sessions_user
+        FOREIGN KEY (organisation_id, user_id)
+        REFERENCES users(organisation_id, id),
+
+    CONSTRAINT fk_sessions_device
+        FOREIGN KEY (organisation_id, device_id)
+        REFERENCES devices(organisation_id, id)
 );
 
 
---
--- Name: sessions; Type: TABLE; Schema: public; Owner: -
---
+-- ============================================
+-- 5. One-Time Security Challenges
+-- ============================================
 
-CREATE TABLE public.sessions (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    organisation_id uuid NOT NULL,
-    user_id uuid NOT NULL,
-    device_id uuid NOT NULL,
-    token_hash text NOT NULL,
-    status character varying(20) DEFAULT 'active'::character varying,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    last_activity timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    expires_at timestamp with time zone NOT NULL,
-    revoked_at timestamp with time zone,
-    CONSTRAINT sessions_status_check CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'expired'::character varying, 'revoked'::character varying])::text[])))
+CREATE TABLE challenges (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    organisation_id UUID NOT NULL,
+    session_id UUID NOT NULL,
+    device_id UUID NOT NULL,
+
+    nonce_hash TEXT NOT NULL UNIQUE,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+
+    -- Ensures the challenge device belongs to
+    -- the exact session being referenced.
+    CONSTRAINT fk_challenges_session_device
+        FOREIGN KEY (organisation_id, session_id, device_id)
+        REFERENCES sessions(organisation_id, id, device_id)
 );
 
 
---
--- Name: users; Type: TABLE; Schema: public; Owner: -
---
+-- ============================================
+-- 6. Security Events
+-- ============================================
 
-CREATE TABLE public.users (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    organisation_id uuid NOT NULL,
-    full_name character varying(150) NOT NULL,
-    email character varying(255) NOT NULL,
-    password_hash text NOT NULL,
-    role character varying(20) NOT NULL,
-    is_active boolean DEFAULT true,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT users_role_check CHECK (((role)::text = ANY ((ARRAY['admin'::character varying, 'doctor'::character varying, 'employee'::character varying])::text[])))
+CREATE TABLE security_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    organisation_id UUID NOT NULL,
+
+    user_id UUID,
+    device_id UUID,
+    session_id UUID,
+
+    event_type VARCHAR(100) NOT NULL,
+
+    risk_score INTEGER
+        CHECK (risk_score BETWEEN 0 AND 100),
+
+    decision VARCHAR(20)
+        CHECK (
+            decision IN (
+                'allow',
+                'monitor',
+                'step_up',
+                'restrict',
+                'deny',
+                'revoke'
+            )
+        ),
+
+    details JSONB NOT NULL DEFAULT '{}'::JSONB,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_events_organisation
+        FOREIGN KEY (organisation_id)
+        REFERENCES organisations(id),
+
+    CONSTRAINT fk_events_user
+        FOREIGN KEY (organisation_id, user_id)
+        REFERENCES users(organisation_id, id),
+
+    CONSTRAINT fk_events_device
+        FOREIGN KEY (organisation_id, device_id)
+        REFERENCES devices(organisation_id, id),
+
+    CONSTRAINT fk_events_session
+        FOREIGN KEY (organisation_id, session_id)
+        REFERENCES sessions(organisation_id, id)
 );
 
 
---
--- Name: challenges challenges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
+-- ============================================
+-- 7. Indexes
+-- ============================================
 
-ALTER TABLE ONLY public.challenges
-    ADD CONSTRAINT challenges_pkey PRIMARY KEY (id);
+CREATE INDEX idx_users_org
+    ON users(organisation_id);
 
+CREATE INDEX idx_devices_user
+    ON devices(organisation_id, user_id);
 
---
--- Name: devices devices_organisation_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
+CREATE INDEX idx_sessions_user
+    ON sessions(organisation_id, user_id);
 
-ALTER TABLE ONLY public.devices
-    ADD CONSTRAINT devices_organisation_id_id_key UNIQUE (organisation_id, id);
+CREATE INDEX idx_challenges_expiry
+    ON challenges(expires_at);
 
+CREATE INDEX idx_events_org_time
+    ON security_events(organisation_id, created_at);
 
---
--- Name: devices devices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
 
-ALTER TABLE ONLY public.devices
-    ADD CONSTRAINT devices_pkey PRIMARY KEY (id);
-
-
---
--- Name: organisations organisations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.organisations
-    ADD CONSTRAINT organisations_pkey PRIMARY KEY (id);
-
-
---
--- Name: security_events security_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.security_events
-    ADD CONSTRAINT security_events_pkey PRIMARY KEY (id);
-
-
---
--- Name: sessions sessions_organisation_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sessions
-    ADD CONSTRAINT sessions_organisation_id_id_key UNIQUE (organisation_id, id);
-
-
---
--- Name: sessions sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sessions
-    ADD CONSTRAINT sessions_pkey PRIMARY KEY (id);
-
-
---
--- Name: sessions sessions_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sessions
-    ADD CONSTRAINT sessions_token_hash_key UNIQUE (token_hash);
-
-
---
--- Name: users users_organisation_id_email_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.users
-    ADD CONSTRAINT users_organisation_id_email_key UNIQUE (organisation_id, email);
-
-
---
--- Name: users users_organisation_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.users
-    ADD CONSTRAINT users_organisation_id_id_key UNIQUE (organisation_id, id);
-
-
---
--- Name: users users_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.users
-    ADD CONSTRAINT users_pkey PRIMARY KEY (id);
-
-
---
--- Name: idx_challenges_expiry; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_challenges_expiry ON public.challenges USING btree (expires_at);
-
-
---
--- Name: idx_devices_user; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_devices_user ON public.devices USING btree (organisation_id, user_id);
-
-
---
--- Name: idx_events_org_time; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_events_org_time ON public.security_events USING btree (organisation_id, created_at);
-
-
---
--- Name: idx_sessions_user; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_sessions_user ON public.sessions USING btree (organisation_id, user_id);
-
-
---
--- Name: idx_users_org; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_users_org ON public.users USING btree (organisation_id);
-
-
---
--- Name: challenges challenges_organisation_id_device_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.challenges
-    ADD CONSTRAINT challenges_organisation_id_device_id_fkey FOREIGN KEY (organisation_id, device_id) REFERENCES public.devices(organisation_id, id);
-
-
---
--- Name: challenges challenges_organisation_id_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.challenges
-    ADD CONSTRAINT challenges_organisation_id_session_id_fkey FOREIGN KEY (organisation_id, session_id) REFERENCES public.sessions(organisation_id, id);
-
-
---
--- Name: devices devices_organisation_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.devices
-    ADD CONSTRAINT devices_organisation_id_user_id_fkey FOREIGN KEY (organisation_id, user_id) REFERENCES public.users(organisation_id, id);
-
-
---
--- Name: security_events security_events_organisation_id_device_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.security_events
-    ADD CONSTRAINT security_events_organisation_id_device_id_fkey FOREIGN KEY (organisation_id, device_id) REFERENCES public.devices(organisation_id, id);
-
-
---
--- Name: security_events security_events_organisation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.security_events
-    ADD CONSTRAINT security_events_organisation_id_fkey FOREIGN KEY (organisation_id) REFERENCES public.organisations(id);
-
-
---
--- Name: security_events security_events_organisation_id_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.security_events
-    ADD CONSTRAINT security_events_organisation_id_session_id_fkey FOREIGN KEY (organisation_id, session_id) REFERENCES public.sessions(organisation_id, id);
-
-
---
--- Name: security_events security_events_organisation_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.security_events
-    ADD CONSTRAINT security_events_organisation_id_user_id_fkey FOREIGN KEY (organisation_id, user_id) REFERENCES public.users(organisation_id, id);
-
-
---
--- Name: sessions sessions_organisation_id_device_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sessions
-    ADD CONSTRAINT sessions_organisation_id_device_id_fkey FOREIGN KEY (organisation_id, device_id) REFERENCES public.devices(organisation_id, id);
-
-
---
--- Name: sessions sessions_organisation_id_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sessions
-    ADD CONSTRAINT sessions_organisation_id_user_id_fkey FOREIGN KEY (organisation_id, user_id) REFERENCES public.users(organisation_id, id);
-
-
---
--- Name: users users_organisation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.users
-    ADD CONSTRAINT users_organisation_id_fkey FOREIGN KEY (organisation_id) REFERENCES public.organisations(id);
-
-
---
--- PostgreSQL database dump complete
---
-
-\unrestrict JDMaUkhrUzJiBQQpVEfD9CRvn6KwB9mgCEGhunP7L9as8sT3yC8LoAKXQe363kv
-
+-- ============================================
+-- END OF ADAPTIVETRUST SCHEMA
+-- ============================================

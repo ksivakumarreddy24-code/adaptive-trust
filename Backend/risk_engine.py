@@ -1,5 +1,4 @@
 
-
 RISK_WEIGHTS = {
     "new_device": 15,
     "unusual_ip": 8,
@@ -12,11 +11,11 @@ RISK_WEIGHTS = {
     "multiple_locations": 20,
 }
 
-def calculate_risk(signals: dict) -> dict:
+
+def calculate_risk(signals: dict[str, bool]) -> dict:
     """
     Calculate a risk score using security signals.
 
-    Each signal should be True or False.
     The score is illustrative, not a probability.
     """
 
@@ -24,7 +23,14 @@ def calculate_risk(signals: dict) -> dict:
     triggered_signals = []
 
     for signal, weight in RISK_WEIGHTS.items():
-        if signals.get(signal, False):
+        value = signals.get(signal, False)
+
+        if not isinstance(value, bool):
+            raise ValueError(
+                f"Signal '{signal}' must be True or False."
+            )
+
+        if value:
             score += weight
             triggered_signals.append(signal)
 
