@@ -59,3 +59,22 @@ class SessionCreate(BaseModel):
 class ChallengeVerification(BaseModel):
     nonce: str = Field(min_length=10)
     signature: str = Field(min_length=10)
+
+
+from typing import Literal
+
+class GatewayEvaluation(BaseModel):
+    organisation_id: UUID
+    session_id: UUID
+    signals: dict[str, bool] = Field(default_factory=dict)
+
+class DashboardRequest(BaseModel):
+    organisation_id: UUID
+
+
+class LoginRequest(BaseModel):
+    organisation_id: UUID
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=8, max_length=128)
+    device_id: UUID
+
