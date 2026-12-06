@@ -3,6 +3,9 @@ from uuid import UUID
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
+
+
 
 from database import (
     get_connection,
@@ -53,6 +56,16 @@ app = FastAPI(
 )
 
 app.add_middleware(AdaptiveTrustMiddleware)
+
+from fastapi.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # ---------------------------------
 # AUTHENTICATION HELPERS
