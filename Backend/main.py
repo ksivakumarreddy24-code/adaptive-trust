@@ -1,5 +1,12 @@
 
 from uuid import UUID
+from typing import Any
+from fastapi import FastAPI, HTTPException, Header, Request
+from pydantic import BaseModel
+from pydantic import BaseModel, Field, StrictBool
+from rate_limiter import (check_login_rate_limit,clear_login_rate_limit,)
+from security_headers import SecurityHeadersMiddleware
+from rate_limiter import (check_login_rate_limit,clear_login_rate_limit,record_failed_login_attempt,)
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Header
@@ -18,7 +25,6 @@ from database import (
 from schemas import (
     DeviceRegistration,
     ChallengeVerification,
-    GatewayEvaluation,
     LoginRequest,
 )
 
@@ -47,6 +53,12 @@ from demo import run_demo_scenario
 from gateway_middleware import AdaptiveTrustMiddleware
 
 
+class GatewayEvaluationRequest(BaseModel):
+    organisation_id: UUID
+    session_id: UUID
+    signals: dict[str, StrictBool] = Field(default_factory=dict)
+
+
 app = FastAPI(
     title="AdaptiveTrust API",
     description="Continuous Session Security Platform",
@@ -58,6 +70,7 @@ app = FastAPI(
 # MIDDLEWARE CONFIGURATION
 # ---------------------------------
 
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(AdaptiveTrustMiddleware)
 
 app.add_middleware(
@@ -204,14 +217,56 @@ def database_health():
 # ---------------------------------
 
 @app.post("/auth/login")
-def login(data: LoginRequest):
+def login(data: LoginRequest, request: Request):
+
+    client_ip = (
+        request.client.host
+        if request.client
+        else "unknown"
+    )
+
+    user = None
+    retry_after = 0
 
     with get_connection() as connection:
-        user = authenticate_user(
+
+        retry_after = check_login_rate_limit(
             connection,
             data.organisation_id,
             data.email,
-            data.password,
+            client_ip,
+        )
+
+        if retry_after == 0:
+
+            user = authenticate_user(
+                connection,
+                data.organisation_id,
+                data.email,
+                data.password,
+            )
+
+            if user is None:
+                retry_after = record_failed_login_attempt(
+                    connection,
+                    data.organisation_id,
+                    data.email,
+                    client_ip,
+                )
+
+            else:
+                clear_login_rate_limit(
+                    connection,
+                    data.organisation_id,
+                    data.email,
+                    client_ip,
+                )
+
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)},
         )
 
     if user is None:
@@ -498,7 +553,7 @@ def verify_challenge(
 
 @app.post("/gateway/evaluate")
 def gateway_evaluate(
-    request: GatewayEvaluation,
+    request: GatewayEvaluationRequest,
     authorization: str | None = Header(default=None),
 ):
 

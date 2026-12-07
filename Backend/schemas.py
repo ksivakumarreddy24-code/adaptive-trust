@@ -5,7 +5,7 @@ import binascii
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import ( Ed25519PublicKey)  # pyright: ignore
 
@@ -90,10 +90,9 @@ class GatewayEvaluation(BaseModel):
     organisation_id: UUID
     session_id: UUID
 
-    signals: dict[str, bool] = Field(
+    signals: dict[str, StrictBool] = Field(
         default_factory=dict
-    )
-
+)
 
 class DashboardRequest(BaseModel):
     organisation_id: UUID

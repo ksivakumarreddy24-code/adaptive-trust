@@ -30,6 +30,22 @@ from security import generate_device_keys, sign_challenge  # noqa: E402
 
 TEST_PASSWORD = "AdaptiveTrust-Test-Password-2026!"
 password_hasher = PasswordHasher()
+@pytest.fixture(autouse=True)
+def reset_test_rate_limits() -> None:
+    """Keep rate-limit records isolated between API tests."""
+
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_database()")
+            current_database = cursor.fetchone()[0]
+
+            if current_database != "adaptivetrust_test":
+                pytest.fail(
+                    "Safety stop: rate-limit cleanup is allowed "
+                    "only in adaptivetrust_test."
+                )
+
+            cursor.execute("DELETE FROM login_rate_limits")
 
 
 @pytest.fixture(scope="session")
