@@ -1,5 +1,5 @@
 
-const API_BASE_URL = 'http://127.0.0.1:8000'
+const API_BASE_URL = '/api'
 
 async function apiRequest(endpoint, options = {}) {
   const { token, ...fetchOptions } = options
