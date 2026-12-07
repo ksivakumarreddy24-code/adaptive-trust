@@ -4,6 +4,7 @@ from typing import Any
 
 from risk_engine import calculate_risk
 from security_events import record_security_event
+from session_policy import evaluate_session_policy
 
 
 def evaluate_access_request(
@@ -16,8 +17,8 @@ def evaluate_access_request(
     """
     Evaluate a protected application access request.
 
-    Invalid sessions, inactive users, and inactive devices
-    are rejected before risk scoring.
+    Reject invalid sessions, inactive users, inactive devices,
+    absolute expiry and idle expiry before risk scoring.
     """
 
     with connection.cursor() as cursor:
@@ -28,6 +29,7 @@ def evaluate_access_request(
                 s.device_id,
                 s.status,
                 s.expires_at,
+                s.last_activity,
                 d.status,
                 u.is_active
             FROM sessions s
@@ -58,6 +60,7 @@ def evaluate_access_request(
         device_id,
         session_status,
         expires_at,
+        last_activity,
         device_status,
         user_is_active,
     ) = session
@@ -90,7 +93,15 @@ def evaluate_access_request(
         cursor.execute("SELECT CURRENT_TIMESTAMP")
         current_time = cursor.fetchone()[0]
 
-    if expires_at <= current_time:
+    policy = evaluate_session_policy(
+        last_activity=last_activity,
+        expires_at=expires_at,
+        current_time=current_time,
+    )
+
+    if not policy["valid"]:
+        reason = policy["reason"]
+
         with connection.cursor() as cursor:
             cursor.execute(
                 """
@@ -112,14 +123,14 @@ def evaluate_access_request(
             event_type="expired_session_access",
             risk_score=0,
             decision="deny",
-            details={"reason": "Session expired"},
+            details={"reason": reason},
         )
 
         return {
             "allowed": False,
             "risk_score": 0,
             "decision": "deny",
-            "reason": "Session expired",
+            "reason": reason,
         }
 
     result = calculate_risk(signals)
