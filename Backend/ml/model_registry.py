@@ -1,7 +1,9 @@
+
 """Safe local JSON model registry."""
 
 import json
 import os
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -14,20 +16,59 @@ DEFAULT_MODEL_PATH = (
 )
 
 
-def validate_model(model: dict[str, Any]) -> None:
-    """Reject incompatible or incomplete model artifacts."""
-    if model.get("model_version") != 1:
-        raise ValueError("Unsupported anomaly model version")
+class ModelArtifactError(ValueError):
+    """Raised when a stored ML model is invalid or incompatible."""
 
-    if tuple(model.get("feature_names", ())) != FEATURE_NAMES:
-        raise ValueError("Model feature schema does not match this application")
+
+def validate_model(model: dict[str, Any]) -> None:
+    """Validate model structure and all values used during prediction."""
+    if not isinstance(model, dict):
+        raise ModelArtifactError("Model artifact must be a JSON object")
+
+    if isinstance(model.get("model_version"), bool) or model.get("model_version") != 1:
+        raise ModelArtifactError("Unsupported anomaly model version")
+
+    names = model.get("feature_names")
+    if not isinstance(names, (list, tuple)) or tuple(names) != FEATURE_NAMES:
+        raise ModelArtifactError("Model feature schema does not match this application")
 
     for key in ("medians", "scales"):
         values = model.get(key)
+
         if not isinstance(values, dict):
-            raise ValueError(f"Model is missing {key}")
-        if any(name not in values for name in FEATURE_NAMES):
-            raise ValueError(f"Model {key} is incomplete")
+            raise ModelArtifactError(f"Model is missing {key}")
+
+        if set(values) != set(FEATURE_NAMES):
+            raise ModelArtifactError(f"Model {key} does not match the feature schema")
+
+        for name in FEATURE_NAMES:
+            value = values[name]
+
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ModelArtifactError(f"Invalid {key} value for {name}")
+
+            if not isfinite(value):
+                raise ModelArtifactError(f"Non-finite {key} value for {name}")
+
+            if key == "scales" and value <= 0:
+                raise ModelArtifactError(f"Scale must be positive for {name}")
+
+    threshold = model.get("distance_threshold")
+    if (
+        isinstance(threshold, bool)
+        or not isinstance(threshold, (int, float))
+        or not isfinite(threshold)
+        or threshold <= 0
+    ):
+        raise ModelArtifactError("Invalid model distance threshold")
+
+    sample_count = model.get("sample_count")
+    if (
+        isinstance(sample_count, bool)
+        or not isinstance(sample_count, int)
+        or sample_count < 1
+    ):
+        raise ModelArtifactError("Invalid model sample count")
 
 
 def save_model(
@@ -36,6 +77,7 @@ def save_model(
 ) -> Path:
     """Write a validated model atomically."""
     validate_model(model)
+
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".tmp")
@@ -54,11 +96,17 @@ def load_model(
 ) -> dict[str, Any]:
     """Load and validate a trained model."""
     source = Path(path)
+
+    # Keep FileNotFoundError distinct so the gateway can identify
+    # the normal situation where no model has been trained yet.
     with source.open("r", encoding="utf-8") as file:
-        model = json.load(file)
+        try:
+            model = json.load(file)
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise ModelArtifactError("Model artifact is not valid JSON") from error
 
     if not isinstance(model, dict):
-        raise ValueError("Model artifact must contain a JSON object")
+        raise ModelArtifactError("Model artifact must contain a JSON object")
 
     validate_model(model)
     return model
