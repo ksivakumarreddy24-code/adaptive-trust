@@ -4,6 +4,10 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Header, Request
 from pydantic import BaseModel
 from pydantic import BaseModel, Field, StrictBool
+from monitoring.service import (get_security_event_analytics,get_filtered_security_events,)
+from monitoring.alerts import get_security_alerts
+from mfa.schemas import (MFAEnableRequest,MFAVerifyRequest,)
+from mfa.service import (is_mfa_enabled,setup_mfa,enable_mfa,create_login_challenge,verify_login_challenge,)
 from rate_limiter import (check_login_rate_limit,clear_login_rate_limit,)
 from security_headers import SecurityHeadersMiddleware
 from rate_limiter import (check_login_rate_limit,clear_login_rate_limit,record_failed_login_attempt,)
@@ -227,6 +231,8 @@ def login(data: LoginRequest, request: Request):
 
     user = None
     retry_after = 0
+    mfa_required = False
+    mfa_challenge = None
 
     with get_connection() as connection:
 
@@ -262,6 +268,20 @@ def login(data: LoginRequest, request: Request):
                     client_ip,
                 )
 
+                mfa_required = is_mfa_enabled(
+                    connection,
+                    user["organisation_id"],
+                    user["user_id"],
+                )
+
+                if mfa_required:
+                    mfa_challenge = create_login_challenge(
+                        connection,
+                        user["organisation_id"],
+                        user["user_id"],
+                        data.device_id,
+                    )
+
     if retry_after > 0:
         raise HTTPException(
             status_code=429,
@@ -274,6 +294,24 @@ def login(data: LoginRequest, request: Request):
             status_code=401,
             detail="Invalid email or password",
         )
+
+    if mfa_required:
+        if mfa_challenge is None:
+            raise HTTPException(
+                status_code=403,
+                detail="MFA challenge could not be created",
+            )
+
+        return {
+            "message": "Password verified. MFA required.",
+            "user": {
+                "user_id": str(user["user_id"]),
+                "name": user["full_name"],
+                "email": user["email"],
+                "role": user["role"],
+            },
+            **mfa_challenge,
+        }
 
     result = create_session(
         user["organisation_id"],
@@ -297,6 +335,75 @@ def login(data: LoginRequest, request: Request):
         },
         **result,
     }
+
+@app.post("/auth/mfa/setup")
+def mfa_setup(
+    authorization: str | None = Header(default=None),
+):
+    user = get_current_user(authorization)
+
+    with get_connection() as connection:
+        result = setup_mfa(
+            connection,
+            user["organisation_id"],
+            user["user_id"],
+            "",
+        )
+
+    if result is None:
+        raise HTTPException(
+            status_code=409,
+            detail="MFA is already enabled",
+        )
+
+    return {
+        "message": "Scan the authenticator setup URI and verify a code to enable MFA",
+        **result,
+    }
+
+
+@app.post("/auth/mfa/enable")
+def mfa_enable(
+    data: MFAEnableRequest,
+    authorization: str | None = Header(default=None),
+):
+    user = get_current_user(authorization)
+
+    with get_connection() as connection:
+        success = enable_mfa(
+            connection,
+            user["organisation_id"],
+            user["user_id"],
+            data.code,
+        )
+
+    if not success:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid code or MFA enrollment unavailable",
+        )
+
+    return {
+        "message": "MFA enabled successfully",
+    }
+
+
+@app.post("/auth/mfa/verify")
+def mfa_verify(data: MFAVerifyRequest):
+
+    result = verify_login_challenge(
+        data.challenge_id,
+        data.challenge_token,
+        data.code,
+    )
+
+    if result is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid, expired or already-used MFA challenge",
+        )
+
+    return result
 
 
 # ---------------------------------
@@ -678,3 +785,93 @@ def hospital_records():
             },
         ],
     }
+
+# ---------------------------------
+# SECURITY MONITORING
+# ---------------------------------
+
+
+@app.get("/monitoring/{organisation_id}/events")
+def monitoring_events(
+    organisation_id: UUID,
+    decision: str | None = None,
+    event_type: str | None = None,
+    since_hours: int = 24,
+    limit: int = 50,
+    offset: int = 0,
+    authorization: str | None = Header(default=None),
+):
+    require_admin(
+        authorization,
+        organisation_id,
+    )
+
+    try:
+        with get_connection() as connection:
+            return get_filtered_security_events(
+                connection=connection,
+                organisation_id=organisation_id,
+                decision=decision,
+                event_type=event_type,
+                since_hours=since_hours,
+                limit=limit,
+                offset=offset,
+            )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        ) from error
+
+
+@app.get("/monitoring/{organisation_id}/analytics")
+def monitoring_analytics(
+    organisation_id: UUID,
+    since_hours: int = 24,
+    authorization: str | None = Header(default=None),
+):
+    require_admin(
+        authorization,
+        organisation_id,
+    )
+
+    try:
+        with get_connection() as connection:
+            return get_security_event_analytics(
+                connection=connection,
+                organisation_id=organisation_id,
+                since_hours=since_hours,
+            )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        ) from error
+
+
+@app.get("/monitoring/{organisation_id}/alerts")
+def monitoring_alerts(
+    organisation_id: UUID,
+    since_minutes: int = 60,
+    authorization: str | None = Header(default=None),
+):
+    require_admin(
+        authorization,
+        organisation_id,
+    )
+
+    try:
+        with get_connection() as connection:
+            return get_security_alerts(
+                connection=connection,
+                organisation_id=organisation_id,
+                since_minutes=since_minutes,
+            )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        ) from error

@@ -43,7 +43,7 @@ def build_gateway_ml_event(
         "failed_verifications": 0,
         "device_age_days": 0,
         "ip_change_count": int(bool(signals.get("unusual_ip", False))),
-        "location_change_km": 0,
+        "location_change_km": max(0.0,float(signals.get("location_change_km", 0.0))),
         "sensitive_access_count": int(
             bool(signals.get("sensitive_page_access", False))
         ),

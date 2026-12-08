@@ -942,3 +942,184 @@ def test_openapi_documentation_is_available(client: TestClient) -> None:
     response = client.get("/openapi.json")
     assert response.status_code == 200
     assert response.json()["info"]["title"] == "AdaptiveTrust API"
+
+
+# ---------------------------------------------------------------------------
+# 11. Security monitoring API tests
+# ---------------------------------------------------------------------------
+
+def insert_monitoring_event(
+    organisation_id: str,
+    user_id: str,
+    device_id: str,
+    session_id: str,
+    decision: str,
+    event_type: str = "monitoring_test",
+    risk_score: int = 50,
+) -> None:
+    """Insert a test security event for monitoring API tests."""
+
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO security_events (
+                    organisation_id,
+                    user_id,
+                    device_id,
+                    session_id,
+                    event_type,
+                    risk_score,
+                    decision,
+                    details
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s,
+                    '{"triggered_signals":["test_signal"]}'::jsonb
+                )
+                """,
+                (
+                    organisation_id,
+                    user_id,
+                    device_id,
+                    session_id,
+                    event_type,
+                    risk_score,
+                    decision,
+                ),
+            )
+
+
+def test_admin_can_access_monitoring_events(
+    client: TestClient, login, test_data
+) -> None:
+    admin = login("admin")
+
+    insert_monitoring_event(
+        test_data["organisation_id"],
+        test_data["admin_user_id"],
+        test_data["admin_device_id"],
+        admin["session_id"],
+        "monitor",
+    )
+
+    response = client.get(
+        f"/monitoring/{test_data['organisation_id']}/events",
+        headers=admin["headers"],
+    )
+
+    assert response.status_code == 200
+    assert isinstance(response.json(), list)
+    assert any(
+        event["event_type"] == "monitoring_test"
+        for event in response.json()
+    )
+
+
+def test_doctor_cannot_access_monitoring(
+    client: TestClient, login, test_data
+) -> None:
+    doctor = login("doctor")
+
+    response = client.get(
+        f"/monitoring/{test_data['organisation_id']}/events",
+        headers=doctor["headers"],
+    )
+
+    assert response.status_code == 403
+
+
+def test_admin_cannot_access_another_organisation_monitoring(
+    client: TestClient, login
+) -> None:
+    admin = login("admin")
+    another_organisation = str(uuid4())
+
+    response = client.get(
+        f"/monitoring/{another_organisation}/events",
+        headers=admin["headers"],
+    )
+
+    assert response.status_code == 403
+
+
+def test_monitoring_analytics_returns_correct_counts(
+    client: TestClient, login, test_data
+) -> None:
+    admin = login("admin")
+
+    insert_monitoring_event(
+        test_data["organisation_id"],
+        test_data["admin_user_id"],
+        test_data["admin_device_id"],
+        admin["session_id"],
+        "monitor",
+    )
+
+    response = client.get(
+        f"/monitoring/{test_data['organisation_id']}/analytics",
+        headers=admin["headers"],
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["total_events"] >= 1
+    assert result["decisions"]["monitor"] >= 1
+
+
+def test_monitoring_alerts_detect_repeated_denials(
+    client: TestClient, login, test_data
+) -> None:
+    admin = login("admin")
+
+    for _ in range(3):
+        insert_monitoring_event(
+            test_data["organisation_id"],
+            test_data["admin_user_id"],
+            test_data["admin_device_id"],
+            admin["session_id"],
+            "deny",
+            event_type="repeated_denial_test",
+        )
+
+    response = client.get(
+        f"/monitoring/{test_data['organisation_id']}/alerts",
+        headers=admin["headers"],
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+
+    assert result["alert_count"] >= 1
+    assert any(
+        alert["alert_type"] == "repeated_access_denials"
+        for alert in result["alerts"]
+    )
+
+
+def test_monitoring_rejects_invalid_time_range(
+    client: TestClient, login, test_data
+) -> None:
+    admin = login("admin")
+
+    response = client.get(
+        f"/monitoring/{test_data['organisation_id']}/analytics",
+        params={"since_hours": 0},
+        headers=admin["headers"],
+    )
+
+    assert response.status_code == 422
+
+
+def test_monitoring_rejects_invalid_pagination(
+    client: TestClient, login, test_data
+) -> None:
+    admin = login("admin")
+
+    response = client.get(
+        f"/monitoring/{test_data['organisation_id']}/events",
+        params={"limit": 101},
+        headers=admin["headers"],
+    )
+
+    assert response.status_code == 422
