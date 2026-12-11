@@ -523,9 +523,13 @@ def test_admin_can_revoke_device_and_its_sessions(
     )
     assert login_response.status_code == 200
 
+    new_admin_headers = {
+        "Authorization": f"Bearer {login_response.json()['session_token']}"
+    }
+
     response = client.post(
         f"/organisations/{test_data['organisation_id']}/devices/{device_id}/revoke",
-        headers=admin["headers"],
+        headers=new_admin_headers,
     )
     assert response.status_code == 200
     assert response.json()["sessions_revoked"] >= 1

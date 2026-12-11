@@ -128,6 +128,7 @@ class AdaptiveTrustMiddleware(BaseHTTPMiddleware):
                         connection=connection,
                         organisation_id=organisation_id,
                         session_id=session_id,
+                        user_id=result["user_id"],
                         location=current_location,
                     )
 

@@ -21,7 +21,7 @@ def _decode_base64(value: str, field_name: str) -> bytes:
             f"Invalid Base64 value for {field_name}"
         ) from exc
 
-def generate_device_keys() -> dict:
+def generate_device_keys() -> dict[str, str]:
     """Generate an Ed25519 public and private key pair."""
     private_key = Ed25519PrivateKey.generate()
     public_key = private_key.public_key()

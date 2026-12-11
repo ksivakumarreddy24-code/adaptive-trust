@@ -5,6 +5,7 @@ import os
 from functools import lru_cache
 from typing import Any
 
+
 logger = logging.getLogger(__name__)
 
 
@@ -57,9 +58,9 @@ def lookup_ip_location(client_ip: str | None) -> dict[str, Any] | None:
         response = reader.city(str(address))
 
         latitude = response.location.latitude
-        longitude = response.location.longitude
-        country = response.country.iso_code
-
+        longitude = response.location.longitude      
+        country = response.country.name
+        city = response.city.name
         if latitude is None or longitude is None:
             return None
 
@@ -76,6 +77,7 @@ def lookup_ip_location(client_ip: str | None) -> dict[str, Any] | None:
             "latitude": latitude,
             "longitude": longitude,
             "country": country,
+            "city": city,
         }
 
     except Exception as error:

@@ -1,7 +1,9 @@
 import hashlib
+from multiprocessing.dummy import connection
 import secrets
 from typing import Any
 from urllib.parse import quote
+from policies import get_organisation_policy
 
 from database import get_connection, hash_token
 from mfa.config import (
@@ -150,6 +152,7 @@ def create_login_challenge(
     organisation_id: Any,
     user_id: Any,
     device_id: Any,
+    require_device_approval: bool = True,
 ) -> dict | None:
     """
     Create a short-lived pre-authentication challenge.
@@ -188,7 +191,10 @@ def create_login_challenge(
               AND u.id = %s
               AND d.id = %s
               AND u.is_active = TRUE
-              AND d.status = 'active'
+              AND (
+                  d.status = 'active'
+                  OR (%s = FALSE AND d.status = 'pending')
+              )
               AND EXISTS (
                   SELECT 1
                   FROM user_mfa m
@@ -204,6 +210,7 @@ def create_login_challenge(
                 organisation_id,
                 user_id,
                 device_id,
+                require_device_approval,
             ),
         )
 
@@ -248,7 +255,8 @@ def verify_login_challenge(
                     c.device_id,
                     c.attempts,
                     m.encrypted_secret,
-                    m.last_used_step
+                    m.last_used_step,
+                    d.status
                 FROM mfa_login_challenges c
                 JOIN user_mfa m
                   ON m.organisation_id = c.organisation_id
@@ -267,7 +275,6 @@ def verify_login_challenge(
                   AND c.expires_at > CURRENT_TIMESTAMP
                   AND c.attempts < %s
                   AND u.is_active = TRUE
-                  AND d.status = 'active'
                 FOR UPDATE OF c, m
                 """,
                 (
@@ -289,7 +296,53 @@ def verify_login_challenge(
                 attempts,
                 encrypted_secret,
                 last_used_step,
+                device_status,
             ) = row
+                        # Lock the user before changing sessions.
+            cursor.execute(
+                """
+                SELECT id
+                FROM users
+                WHERE organisation_id = %s
+                  AND id = %s
+                  AND is_active = TRUE
+                FOR UPDATE
+                """,
+                (organisation_id, user_id),
+            )
+
+            if cursor.fetchone() is None:
+                return None
+
+            # Lock and re-check the device.
+            cursor.execute(
+                """
+                SELECT status
+                FROM devices
+                WHERE organisation_id = %s
+                  AND user_id = %s
+                  AND id = %s
+                FOR UPDATE
+                """,
+                (organisation_id, user_id, device_id),
+            )
+
+            device_row = cursor.fetchone()
+
+            if device_row is None:
+                return None
+
+            device_status = device_row[0]
+            organisation_policy = get_organisation_policy(
+                connection,
+                organisation_id,
+            )
+
+            if (
+                organisation_policy["require_device_approval"]
+                and device_status != "active"
+            ):
+                return None
 
             secret = decrypt_secret(encrypted_secret)
             matched_step = verify_totp(secret, code)
@@ -351,7 +404,18 @@ def verify_login_challenge(
                     user_id,
                 ),
             )
-
+            # Revoke previous active sessions.
+            cursor.execute(
+                """
+                UPDATE sessions
+                SET status = 'revoked',
+                    revoked_at = CURRENT_TIMESTAMP
+                WHERE organisation_id = %s
+                  AND user_id = %s
+                  AND status = 'active'
+                """,
+                (organisation_id, user_id),
+            )
             # Create a normal authenticated session.
             session_token = secrets.token_urlsafe(32)
             token_hash = hash_token(session_token)
@@ -376,7 +440,7 @@ def verify_login_challenge(
                     'active',
                     CURRENT_TIMESTAMP,
                     CURRENT_TIMESTAMP,
-                    CURRENT_TIMESTAMP + INTERVAL '8 hours'
+                    CURRENT_TIMESTAMP + (%s * INTERVAL '1 hour')
                 FROM users u
                 JOIN devices d
                   ON d.organisation_id = u.organisation_id
@@ -385,14 +449,22 @@ def verify_login_challenge(
                   AND u.id = %s
                   AND d.id = %s
                   AND u.is_active = TRUE
-                  AND d.status = 'active'
+                  AND (
+                      d.status = 'active'
+                      OR (
+                          %s = FALSE
+                          AND d.status = 'pending'
+                      )
+                  )
                 RETURNING id, expires_at
                 """,
                 (
                     token_hash,
+                    organisation_policy["absolute_session_hours"],
                     organisation_id,
                     user_id,
                     device_id,
+                    organisation_policy["require_device_approval"],
                 ),
             )
 

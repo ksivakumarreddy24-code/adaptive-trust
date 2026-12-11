@@ -1,8 +1,9 @@
 
 import logging
+from multiprocessing.dummy import connection
 from typing import Any
 from uuid import UUID
-
+from policies import get_organisation_policy
 from ml.model_registry import ModelArtifactError
 from ml.predictor import predict_anomaly
 from risk_engine import calculate_risk
@@ -109,6 +110,10 @@ def evaluate_access_request(
             "decision": "deny",
             "reason": "Session not found",
         }
+    organisation_policy = get_organisation_policy(
+        connection=connection,
+        organisation_id=organisation_id,
+    )
 
     (
         user_id,
@@ -136,26 +141,34 @@ def evaluate_access_request(
             "reason": "User account is inactive",
         }
 
-    if device_status != "active":
+    if (
+        organisation_policy["require_device_approval"]
+        and device_status != "active"
+    ) or (
+        not organisation_policy["require_device_approval"]
+        and device_status not in {"active", "pending"}
+    ):
         return {
             "allowed": False,
             "risk_score": 0,
             "decision": "deny",
-            "reason": "Device is not active",
+            "reason": "Device is not permitted by organisation policy",
         }
 
     with connection.cursor() as cursor:
         cursor.execute("SELECT CURRENT_TIMESTAMP")
         current_time = cursor.fetchone()[0]
 
-    policy = evaluate_session_policy(
-        last_activity=last_activity,
-        expires_at=expires_at,
-        current_time=current_time,
-    )
+        session_policy_result = evaluate_session_policy(
+            last_activity=last_activity,
+            expires_at=expires_at,
+            current_time=current_time,
+            idle_timeout_minutes=organisation_policy["idle_timeout_minutes"],
+        )
 
-    if not policy["valid"]:
-        reason = policy["reason"]
+
+    if not session_policy_result["valid"]:
+        reason = session_policy_result["reason"]
 
         with connection.cursor() as cursor:
             cursor.execute(
@@ -200,6 +213,7 @@ def evaluate_access_request(
     result = calculate_risk(
         signals,
         anomaly_assessment=ml_assessment,
+        policy=organisation_policy,
     )
 
     decision = result["decision"]

@@ -18,20 +18,28 @@ RISK_WEIGHTS = {
 MAX_ML_RISK_CONTRIBUTION = 15
 
 
-def _get_decision(score: int) -> str:
-    if score < 25:
+
+def _get_decision(score, policy=None):
+    policy = policy or {}
+
+    monitor_threshold = policy.get("monitor_threshold", 25)
+    challenge_threshold = policy.get("challenge_threshold", 50)
+    restrict_threshold = policy.get("restrict_threshold", 75)
+
+    if score < monitor_threshold:
         return "allow"
-    if score < 50:
+
+    if score < challenge_threshold:
         return "monitor"
-    if score < 75:
+
+    if score < restrict_threshold:
         return "step_up"
+
     return "restrict"
 
 
-def calculate_risk(
-    signals: dict[str, bool],
-    anomaly_assessment: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+
+def calculate_risk(signals: dict[str, bool],anomaly_assessment: dict[str, Any] | None = None, policy: dict | None = None ) -> dict[str, Any]:
     """
     Calculate risk using existing security rules and an optional
     validated ML anomaly assessment.
@@ -101,6 +109,6 @@ def calculate_risk(
         "rule_risk_score": rule_score,
         "ml_risk_contribution": ml_contribution,
         "ml_assessment": ml_details,
-        "decision": _get_decision(final_score),
+        "decision": _get_decision(final_score, policy),
         "triggered_signals": triggered_signals,
     }

@@ -1,23 +1,12 @@
-
-from datetime import datetime, timedelta
-from typing import Any
-
-
-IDLE_TIMEOUT_MINUTES = 30
-ABSOLUTE_SESSION_HOURS = 8
+from datetime import timedelta
 
 
 def evaluate_session_policy(
-    last_activity: datetime,
-    expires_at: datetime,
-    current_time: datetime,
-) -> dict[str, Any]:
-    """
-    Evaluate idle and absolute session expiration.
-
-    Absolute expiry is checked first.
-    """
-
+    last_activity,
+    expires_at,
+    current_time,
+    idle_timeout_minutes=30,
+):
     if current_time >= expires_at:
         return {
             "valid": False,
@@ -25,7 +14,7 @@ def evaluate_session_policy(
         }
 
     idle_expiry = last_activity + timedelta(
-        minutes=IDLE_TIMEOUT_MINUTES
+        minutes=idle_timeout_minutes
     )
 
     if current_time >= idle_expiry:

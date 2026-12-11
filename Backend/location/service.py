@@ -74,9 +74,10 @@ def store_location_observation(
     connection: Any,
     organisation_id: UUID,
     session_id: UUID,
+    user_id: UUID,
     location: dict[str, Any] | None,
 ) -> None:
-    """Store the latest approximate location after an allowed request."""
+    """Store latest session location and append an approximate IP observation."""
 
     if location is None:
         return
@@ -99,5 +100,24 @@ def store_location_observation(
                 location.get("country"),
                 organisation_id,
                 session_id,
+            ),
+        )
+        cursor.execute(
+            """
+            INSERT INTO location_observations (
+                organisation_id, user_id, session_id, source,
+                latitude, longitude, country, city, metadata
+            )
+            VALUES (%s, %s, %s, 'ip_geolocation', %s, %s, %s, %s,
+                    jsonb_build_object('accuracy', 'approximate_ip_location'))
+            """,
+            (
+                organisation_id,
+                user_id,
+                session_id,
+                location["latitude"],
+                location["longitude"],
+                location.get("country"),
+                location.get("city"),
             ),
         )
