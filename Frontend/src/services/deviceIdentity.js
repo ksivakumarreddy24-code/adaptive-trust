@@ -1,0 +1,129 @@
+
+const DATABASE_NAME = 'adaptivetrust-browser-identity'
+const STORE_NAME = 'device-identities'
+
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DATABASE_NAME, 1)
+
+    request.onupgradeneeded = () => {
+      const database = request.result
+
+      if (!database.objectStoreNames.contains(STORE_NAME)) {
+        database.createObjectStore(STORE_NAME, { keyPath: 'id' })
+      }
+    }
+
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(
+      request.error || new Error('Could not open secure browser storage.')
+    )
+  })
+}
+
+async function getIdentity(id) {
+  const database = await openDatabase()
+
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(STORE_NAME, 'readonly')
+    const request = transaction.objectStore(STORE_NAME).get(id)
+
+    request.onsuccess = () => {
+      database.close()
+      resolve(request.result || null)
+    }
+
+    request.onerror = () => {
+      database.close()
+      reject(request.error)
+    }
+  })
+}
+
+async function saveIdentity(identity) {
+  const database = await openDatabase()
+
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(STORE_NAME, 'readwrite')
+
+    transaction.objectStore(STORE_NAME).put(identity)
+
+    transaction.oncomplete = () => {
+      database.close()
+      resolve()
+    }
+
+    transaction.onerror = () => {
+      database.close()
+      reject(transaction.error)
+    }
+
+    transaction.onabort = () => {
+      database.close()
+      reject(transaction.error || new Error('Identity storage failed.'))
+    }
+  })
+}
+
+export async function getOrCreateBrowserIdentity(id) {
+  if (!globalThis.crypto?.subtle || !globalThis.indexedDB) {
+    throw new Error(
+      'Secure browser storage is unavailable. Use a supported browser on HTTPS or localhost.'
+    )
+  }
+
+  const existing = await getIdentity(id)
+
+  if (existing?.privateKey && existing?.publicKey) {
+    return existing
+  }
+
+  let keyPair
+
+  try {
+    keyPair = await crypto.subtle.generateKey(
+      { name: 'Ed25519' },
+      false,
+      ['sign', 'verify']
+    )
+  } catch {
+    throw new Error(
+      'This browser does not support Ed25519 key generation through Web Crypto.'
+    )
+  }
+
+  const publicBytes = new Uint8Array(
+    await crypto.subtle.exportKey('raw', keyPair.publicKey)
+  )
+
+  let binary = ''
+
+  for (const byte of publicBytes) {
+    binary += String.fromCharCode(byte)
+  }
+
+  const identity = {
+    id,
+    privateKey: keyPair.privateKey,
+    publicKey: btoa(binary),
+    deviceId: null,
+  }
+
+  // Store the non-extractable private CryptoKey locally.
+  await saveIdentity(identity)
+
+  return identity
+}
+
+export async function saveBrowserDeviceId(id, deviceId) {
+  const identity = await getIdentity(id)
+
+  if (!identity) {
+    throw new Error('Browser identity was not found.')
+  }
+
+  await saveIdentity({
+    ...identity,
+    deviceId,
+  })
+}

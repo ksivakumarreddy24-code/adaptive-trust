@@ -29,3 +29,4 @@ Frontend/dist/
 
 # Local database files
 *.db
+Backend/demo_secrets/

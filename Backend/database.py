@@ -114,14 +114,20 @@ def register_device(
             return cursor.fetchone()
 
 
-def create_session(organisation_id, user_id, device_id):
-    """
-    Create an eight-hour session for an active user
-    using an approved device.
 
-    The raw session token is returned to the client.
-    Only its SHA-256 hash is stored in PostgreSQL.
-    """
+def create_session(
+    organisation_id,
+    user_id,
+    device_id,
+    absolute_session_hours=8,
+    require_device_approval=True,
+):
+    if (
+        isinstance(absolute_session_hours, bool)
+        or not isinstance(absolute_session_hours, int)
+        or not 1 <= absolute_session_hours <= 168
+    ):
+        raise ValueError("Invalid absolute session duration")
 
     session_token = secrets.token_urlsafe(32)
     token_hash = hash_token(session_token)
@@ -129,43 +135,90 @@ def create_session(organisation_id, user_id, device_id):
     with get_connection() as connection:
         with connection.cursor() as cursor:
 
-            cursor.execute("""
+            # Lock the user to serialize concurrent logins.
+            cursor.execute(
+                """
+                SELECT id
+                FROM users
+                WHERE organisation_id = %s
+                  AND id = %s
+                  AND is_active = TRUE
+                FOR UPDATE
+                """,
+                (organisation_id, user_id),
+            )
+
+            if cursor.fetchone() is None:
+                return None
+
+            # Verify that this device is eligible.
+            cursor.execute(
+                """
+                SELECT id
+                FROM devices
+                WHERE organisation_id = %s
+                  AND user_id = %s
+                  AND id = %s
+                  AND (
+                      status = 'active'
+                      OR (%s = FALSE AND status = 'pending')
+                  )
+                FOR UPDATE
+                """,
+                (
+                    organisation_id,
+                    user_id,
+                    device_id,
+                    require_device_approval,
+                ),
+            )
+
+            if cursor.fetchone() is None:
+                return None
+
+            # Revoke previous active sessions.
+            cursor.execute(
+                """
+                UPDATE sessions
+                SET status = 'revoked',
+                    revoked_at = CURRENT_TIMESTAMP
+                WHERE organisation_id = %s
+                  AND user_id = %s
+                  AND status = 'active'
+                """,
+                (organisation_id, user_id),
+            )
+
+            # Create the new session.
+            cursor.execute(
+                """
                 INSERT INTO sessions (
                     organisation_id, user_id, device_id,
                     token_hash, status, created_at,
                     last_activity, expires_at
                 )
-                SELECT %s, u.id, d.id, %s, 'active',
-                       CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
-                       CURRENT_TIMESTAMP + INTERVAL '8 hours'
-                FROM users u
-                JOIN devices d
-                  ON d.user_id = u.id
-                 AND d.organisation_id = u.organisation_id
-                WHERE u.organisation_id = %s
-                  AND u.id = %s
-                  AND d.id = %s
-                  AND u.is_active = TRUE
-                  AND d.status = 'active'
+                VALUES (
+                    %s, %s, %s, %s, 'active',
+                    CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                    CURRENT_TIMESTAMP + (%s * INTERVAL '1 hour')
+                )
                 RETURNING id, expires_at
-            """, (
-                organisation_id,
-                token_hash,
-                organisation_id,
-                user_id,
-                device_id
-            ))
+                """,
+                (
+                    organisation_id,
+                    user_id,
+                    device_id,
+                    token_hash,
+                    absolute_session_hours,
+                ),
+            )
 
             result = cursor.fetchone()
 
-            # No session is created if the user or device is unauthorised.
-            if result is None:
-                return None
-
             return {
                 "session_id": str(result[0]),
+                "expires_at": result[1],
                 "session_token": session_token,
-                "expires_at": result[1]
             }
 
 
