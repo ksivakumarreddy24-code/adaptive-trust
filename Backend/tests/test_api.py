@@ -214,10 +214,27 @@ def login(test_data: dict[str, Any], client: TestClient):
         )
         assert response.status_code == 200, response.text
         result = response.json()
+        headers = {"Authorization": f"Bearer {result['session_token']}"}
+
+        challenge_response = client.post(
+            f"/sessions/{result['session_id']}/challenge",
+            headers=headers,
+        )
+        assert challenge_response.status_code == 200, challenge_response.text
+        nonce = challenge_response.json()["nonce"]
+        private_key = test_data[f"{role}_keys"]["private_key"]
+        signature = sign_challenge(private_key, nonce)
+        verify_response = client.post(
+            f"/sessions/{result['session_id']}/verify",
+            headers=headers,
+            json={"nonce": nonce, "signature": signature},
+        )
+        assert verify_response.status_code == 200, verify_response.text
+
         return {
             "token": result["session_token"],
             "session_id": result["session_id"],
-            "headers": {"Authorization": f"Bearer {result['session_token']}"},
+            "headers": headers,
             "response": result,
         }
 
@@ -527,6 +544,25 @@ def test_admin_can_revoke_device_and_its_sessions(
         "Authorization": f"Bearer {login_response.json()['session_token']}"
     }
 
+    # Verify the newly registered device before using its admin session.
+    session_id = login_response.json()["session_id"]
+
+    challenge_response = client.post(
+        f"/sessions/{session_id}/challenge",
+        headers=new_admin_headers,
+    )
+    assert challenge_response.status_code == 200, challenge_response.text
+
+    nonce = challenge_response.json()["nonce"]
+    signature = sign_challenge(keys["private_key"], nonce)
+
+    verify_response = client.post(
+        f"/sessions/{session_id}/verify",
+        headers=new_admin_headers,
+        json={"nonce": nonce, "signature": signature},
+    )
+    assert verify_response.status_code == 200, verify_response.text
+
     response = client.post(
         f"/organisations/{test_data['organisation_id']}/devices/{device_id}/revoke",
         headers=new_admin_headers,
@@ -621,6 +657,15 @@ def test_challenge_can_be_created_and_verified(
     )
     assert verify_response.status_code == 200
     assert verify_response.json()["verified"] is True
+
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT device_verified_at FROM sessions WHERE id = %s",
+                (admin["session_id"],),
+            )
+            verified_at = cursor.fetchone()[0]
+    assert verified_at is not None
 
 
 def test_challenge_replay_is_rejected(
@@ -896,6 +941,37 @@ def test_protected_records_reject_invalid_token(client: TestClient) -> None:
         headers={"Authorization": "Bearer definitely-invalid-token"},
     )
     assert response.status_code == 401
+
+
+def test_protected_records_reject_unverified_device_session(
+    client: TestClient, test_data: dict[str, Any]
+) -> None:
+    response = client.post(
+        "/auth/login",
+        json={
+            "organisation_id": test_data["organisation_id"],
+            "email": test_data["admin_email"],
+            "password": TEST_PASSWORD,
+            "device_id": test_data["admin_device_id"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    session_token = response.json()["session_token"]
+
+    protected = client.get(
+        "/protected/hospital-records",
+        headers={"Authorization": f"Bearer {session_token}"},
+    )
+    assert protected.status_code == 401
+    assert "Device proof required" in protected.json()["detail"]
+
+    # Other authenticated API routes must also reject an unverified session.
+    sessions_response = client.get(
+        "/sessions/me",
+        headers={"Authorization": f"Bearer {session_token}"},
+    )
+    assert sessions_response.status_code == 401
+    assert "Device proof required" in sessions_response.json()["detail"]
 
 
 def test_protected_records_allow_valid_session(

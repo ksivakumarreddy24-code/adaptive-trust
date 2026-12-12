@@ -386,12 +386,18 @@ def verify_device_challenge(
             if consumed is None:
                 return False
 
-            # Update session activity after successful verification.
+            # Bind the verified device proof to this active session.
+            # The gateway and authenticated API routes require this value.
             cursor.execute("""
                 UPDATE sessions
-                SET last_activity = CURRENT_TIMESTAMP
+                SET device_verified_at = CURRENT_TIMESTAMP,
+                    last_activity = CURRENT_TIMESTAMP
                 WHERE id = %s
                   AND organisation_id = %s
+                  AND status = 'active'
+                  AND expires_at > CURRENT_TIMESTAMP
+                RETURNING id
             """, (session_id, organisation_id))
 
-            return True
+            verified_session = cursor.fetchone()
+            return verified_session is not None

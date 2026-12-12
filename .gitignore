@@ -30,3 +30,18 @@ Frontend/dist/
 # Local database files
 *.db
 Backend/demo_secrets/
+
+# AdaptiveTrust local secrets — append these lines to the existing .gitignore
+Backend/.env
+Backend/.env.*
+!Backend/.env.example
+Backend/demo_secrets/
+*.pem
+*.key
+
+
+# Local backups and temporary upgrade files
+*.dump
+*.tar.gz
+*.patch
+backups/

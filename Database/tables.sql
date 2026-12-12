@@ -50,8 +50,15 @@ CREATE TABLE sessions (
     token_hash TEXT NOT NULL UNIQUE,
     status VARCHAR(20) DEFAULT 'active'
         CHECK (status IN ('active', 'expired', 'revoked')),
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-    last_activity TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    status VARCHAR(20) DEFAULT 'active'
+        CHECK (status IN ('active', 'expired', 'revoked')),
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_activity TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    device_verified_at TIMESTAMPTZ,
+
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ,
 

@@ -127,3 +127,39 @@ export async function saveBrowserDeviceId(id, deviceId) {
     deviceId,
   })
 }
+
+// Return an already-enrolled browser identity. Login must never silently
+// generate a replacement key because its public key would not match the
+// registered device record.
+export async function getBrowserIdentity(id, expectedDeviceId) {
+  const identity = await getIdentity(id)
+
+  if (!identity?.privateKey || !identity?.publicKey || !identity?.deviceId) {
+    throw new Error('This browser has no enrolled device key. Register this browser and wait for administrator approval.')
+  }
+
+  if (identity.deviceId !== expectedDeviceId) {
+    throw new Error('The saved browser identity does not match the entered device ID. Re-enrol this browser or check the device ID.')
+  }
+
+  return identity
+}
+
+export async function signBrowserChallenge(id, expectedDeviceId, nonce) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Secure browser cryptography is unavailable. Use a supported browser on HTTPS or localhost.')
+  }
+
+  const identity = await getBrowserIdentity(id, expectedDeviceId)
+  const signatureBytes = new Uint8Array(
+    await crypto.subtle.sign(
+      { name: 'Ed25519' },
+      identity.privateKey,
+      new TextEncoder().encode(nonce)
+    )
+  )
+
+  let binary = ''
+  for (const byte of signatureBytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
