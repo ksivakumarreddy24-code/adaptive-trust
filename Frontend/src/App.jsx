@@ -5,7 +5,7 @@ import LocationManagement from './components/LocationManagement'
 import SecurityIntelligence from './components/SecurityIntelligence'
 import PolicySettings from './components/PolicySettings'
 import SystemSimulator from './components/SystemSimulator'
-import {getOrCreateBrowserIdentity,saveBrowserDeviceId,} from './services/deviceIdentity'
+import {getOrCreateBrowserIdentity,saveBrowserDeviceId,signBrowserChallenge,} from './services/deviceIdentity'
 import {
   login,
   getHealth,
@@ -18,6 +18,8 @@ import {
   revokeSession,
   getHospitalRecords,
   verifyMfaLogin,
+  createSessionDeviceChallenge,
+  verifySessionDeviceChallenge,
 } from './services/api'
 
 
@@ -122,6 +124,40 @@ const [pendingUsers, setPendingUsers] = useState([])
   const [searchTerm, setSearchTerm] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
+  async function completeDeviceVerifiedLogin(session, authenticatedUser, accountEmail, registeredDeviceId) {
+    const sessionToken = session?.session_token
+    const sessionId = session?.session_id
+
+    if (!sessionToken || !sessionId) {
+      throw new Error('Authentication did not return a valid session.')
+    }
+
+    const identityId = `${ORGANISATION_ID}:${accountEmail.trim().toLowerCase()}`
+    const challenge = await createSessionDeviceChallenge(sessionId, sessionToken)
+    const signature = await signBrowserChallenge(
+      identityId,
+      registeredDeviceId,
+      challenge.nonce
+    )
+
+    const verification = await verifySessionDeviceChallenge(
+      sessionId,
+      sessionToken,
+      challenge.nonce,
+      signature
+    )
+
+    if (verification.verified !== true) {
+      throw new Error('This browser could not prove its registered device identity.')
+    }
+
+    setCurrentSessionId(sessionId)
+    setToken(sessionToken)
+    setUser(authenticatedUser)
+    setPassword('')
+    setMessage('Device identity verified. Secure session established.')
+  }
+
   async function handleLogin(event) {
     event.preventDefault()
     setLoading(true)
@@ -145,27 +181,26 @@ const [pendingUsers, setPendingUsers] = useState([])
           challenge_id: result.challenge_id,
           challenge_token: result.challenge_token,
           user: result.user,
+          deviceId,
         })
         setPassword('')
         return
       }
 
-      const sessionToken =
-        result.session?.session_token || result.session_token
-
-      if (!sessionToken) {
+      const session = result.session || result
+      if (!session.session_token || !session.session_id) {
         throw new Error(
           result.message ||
-          'Login did not return a session token. If MFA is enabled, complete the MFA verification flow.'
+          'Login did not return a session. If MFA is enabled, complete the MFA verification flow.'
         )
       }
 
-      setCurrentSessionId(
-        result.session?.session_id || result.session_id || ''
+      await completeDeviceVerifiedLogin(
+        session,
+        result.user,
+        email,
+        deviceId
       )
-      setToken(sessionToken)
-      setUser(result.user)
-      setPassword('')
     } catch (err) {
       setError(err.message || 'Unable to sign in.')
     } finally {
@@ -298,12 +333,14 @@ async function handleRequestEnrollmentOtp() {
       if (!result.session_token) {
         throw new Error('MFA verification did not return a session token.')
       }
-      setCurrentSessionId(result.session_id || '')
-      setToken(result.session_token)
-      setUser(pendingMfa.user)
+      await completeDeviceVerifiedLogin(
+        result,
+        pendingMfa.user,
+        pendingMfa.user.email,
+        pendingMfa.deviceId
+      )
       setPendingMfa(null)
       setMfaCode('')
-      setPassword('')
     } catch (err) {
       setError(err.message || 'MFA verification failed.')
     } finally {
@@ -459,6 +496,18 @@ async function handleApproveUser(id) {
   }
 }
 
+  async function handleApproveDevice(id) {
+  setError('')
+  setMessage('')
+
+  try {
+    await approveDevice(ORGANISATION_ID, id, token)
+    setMessage('Device approved successfully.')
+    await refreshDashboard()
+  } catch (err) {
+    setError(err.message || 'Device approval failed.')
+  }
+}
 
   async function handleRevokeDevice(id) {
     if (!window.confirm('Revoke this device and its active sessions?')) return

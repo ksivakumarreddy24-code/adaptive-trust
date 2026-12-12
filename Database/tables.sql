@@ -98,6 +98,7 @@ CREATE TABLE sessions (
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_activity TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    device_verified_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ,
 

@@ -223,3 +223,19 @@ export function verifyMfaLogin(challenge, code) {
     }),
   })
 }
+
+
+export function createSessionDeviceChallenge(sessionId, token) {
+  return apiRequest(`/sessions/${sessionId}/challenge`, {
+    method: 'POST',
+    token,
+  })
+}
+
+export function verifySessionDeviceChallenge(sessionId, token, nonce, signature) {
+  return apiRequest(`/sessions/${sessionId}/verify`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ nonce, signature }),
+  })
+}

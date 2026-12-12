@@ -53,7 +53,7 @@ class AdaptiveTrustMiddleware(BaseHTTPMiddleware):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT organisation_id, id
+                        SELECT organisation_id, id, device_verified_at
                         FROM sessions
                         WHERE token_hash = %s
                           AND status = 'active'
@@ -71,7 +71,15 @@ class AdaptiveTrustMiddleware(BaseHTTPMiddleware):
                         },
                     )
 
-                organisation_id, session_id = session
+                organisation_id, session_id, device_verified_at = session
+
+                if device_verified_at is None:
+                    return JSONResponse(
+                        status_code=401,
+                        content={
+                            "detail": "Device proof required. Verify this browser before accessing protected records."
+                        },
+                    )
 
                 signals = collect_risk_signals(
                     connection=connection,

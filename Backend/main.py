@@ -163,7 +163,11 @@ def get_bearer_token(authorization: str | None) -> str:
     return token
 
 
-def get_current_user(authorization: str | None) -> dict:
+def get_current_user(
+    authorization: str | None,
+    require_device_proof: bool = True,
+) -> dict:
+    """Load an active session and, by default, require device-key proof."""
 
     token = get_bearer_token(authorization)
     token_hash = hash_token(token)
@@ -176,7 +180,8 @@ def get_current_user(authorization: str | None) -> dict:
                     s.organisation_id,
                     s.user_id,
                     s.id,
-                    u.role
+                    u.role,
+                    s.device_verified_at
                 FROM sessions s
                 JOIN users u
                   ON u.id = s.user_id
@@ -199,6 +204,12 @@ def get_current_user(authorization: str | None) -> dict:
         raise HTTPException(
             status_code=401,
             detail="Invalid or expired session",
+        )
+
+    if require_device_proof and result[4] is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Device proof required. Verify this browser before continuing.",
         )
 
     return {
@@ -1192,7 +1203,7 @@ def generate_challenge(
 ):
 
     token = get_bearer_token(authorization)
-    user = get_current_user(authorization)
+    user = get_current_user(authorization, require_device_proof=False)
 
     if user["session_id"] != session_id:
         raise HTTPException(
@@ -1225,7 +1236,7 @@ def verify_challenge(
 ):
 
     token = get_bearer_token(authorization)
-    user = get_current_user(authorization)
+    user = get_current_user(authorization, require_device_proof=False)
 
     if user["session_id"] != session_id:
         raise HTTPException(
