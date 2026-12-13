@@ -196,6 +196,7 @@ def get_current_user(
                     u.role,
                     s.device_verified_at
                 FROM sessions s
+                JOIN organisations o ON o.id = s.organisation_id AND o.is_active = TRUE
                 JOIN users u
                   ON u.id = s.user_id
                  AND u.organisation_id = s.organisation_id
@@ -1916,6 +1917,7 @@ def read_security_policy_history(
 # USER REGISTRATION AND APPROVAL
 # ---------------------------------
 
+    # A registration request can ask only for a role that the organisation allows.
 class UserRegistration(BaseModel):
     organisation_id: UUID
     full_name: str = Field(min_length=2, max_length=150)
@@ -1974,9 +1976,10 @@ def register_user(data: UserRegistration):
                     email,
                     password_hash,
                     role,
-                    is_active
+                    is_active,
+                    access_status
                 )
-                VALUES (%s, %s, %s, %s, %s, FALSE)
+                VALUES (%s, %s, %s, %s, %s, FALSE, 'pending')
                 RETURNING id, full_name, email, role
                 """,
                 (
@@ -2017,7 +2020,7 @@ def list_pending_users(
                 SELECT id, full_name, email, role, created_at
                 FROM users
                 WHERE organisation_id = %s
-                  AND is_active = FALSE
+                  AND access_status = 'pending'
                 ORDER BY created_at ASC
                 """,
                 (organisation_id,),
@@ -2051,9 +2054,10 @@ def approve_registered_user(
             cursor.execute(
                 """
                 UPDATE users
-                SET is_active = TRUE
+                SET is_active = TRUE, access_status = 'approved'
                 WHERE organisation_id = %s
                   AND id = %s
+                  AND access_status = 'pending'
                   AND role IN (
                       SELECT key FROM roles
                       WHERE organisation_id = %s
@@ -2077,6 +2081,38 @@ def approve_registered_user(
         "message": "User registration approved",
         "user_id": str(user_id),
     }
+
+
+
+# Only an organisation user with the approval permission can reject a pending request.
+@app.post("/organisations/{organisation_id}/users/{user_id}/reject")
+def reject_registered_user(
+    organisation_id: UUID,
+    user_id: UUID,
+    authorization: str | None = Header(default=None),
+):
+    require_permission(authorization, organisation_id, "users.approve")
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE users
+                SET access_status = 'rejected', is_active = FALSE
+                WHERE organisation_id = %s
+                  AND id = %s
+                  AND access_status = 'pending'
+                  AND role IN (
+                      SELECT key FROM roles
+                      WHERE organisation_id = %s AND self_registerable = TRUE
+                  )
+                RETURNING id
+                """,
+                (organisation_id, user_id, organisation_id),
+            )
+            rejected = cursor.fetchone()
+    if not rejected:
+        raise HTTPException(status_code=404, detail="Pending registration not found")
+    return {"message": "User registration rejected", "user_id": str(user_id)}
 
 
 # ---------------------------------

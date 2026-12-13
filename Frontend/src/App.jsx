@@ -30,7 +30,7 @@ import {
 } from './services/api'
 
 
-const DEMO_ORGANISATION_ID = import.meta.env.VITE_organisationId
+const DEMO_ORGANISATION_ID = import.meta.env.VITE_ORGANISATION_ID || import.meta.env.VITE_organisationId
 function deviceStorageKey(organisationId, email) {
   return `adaptivetrust.device.${organisationId}.${email.trim().toLowerCase()}`
 }
@@ -87,6 +87,7 @@ function MetricCard({ icon, label, value, note, tone = 'green' }) {
     </article>
   )
 }
+  // Keep the list of new user requests so an organisation admin can review them.
 function App() {
 const [deviceName, setDeviceName] = useState('My Browser')
 const [enrollMfaCode, setEnrollMfaCode] = useState('')
@@ -99,6 +100,7 @@ const [registerEmail, setRegisterEmail] = useState('')
 const [registerPassword, setRegisterPassword] = useState('')
 const [showRegisterPassword, setShowRegisterPassword] = useState(false)
 const [registerRole, setRegisterRole] = useState('doctor')
+const [registrationRoles, setRegistrationRoles] = useState([])
 const [pendingUsers, setPendingUsers] = useState([])
 const [organisationId, setOrganisationId] = useState(
   () => localStorage.getItem("adaptivetrust.organisation_id") ||
@@ -116,6 +118,14 @@ useEffect(() => {
   localStorage.setItem("adaptivetrust.organisation_name", organisationName)
 }, [organisationId, organisationName])
 const [organisationCode, setOrganisationCode] = useState("")
+const [theme, setTheme] = useState(
+  localStorage.getItem('adaptivetrust-theme') || 'dark'
+)
+
+useEffect(() => {
+  document.documentElement.setAttribute('data-theme', theme)
+  localStorage.setItem('adaptivetrust-theme', theme)
+}, [theme])
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -138,6 +148,26 @@ const [organisationCode, setOrganisationCode] = useState("")
   const [health, setHealth] = useState('Checking')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+
+useEffect(() => {
+  if (authMode !== 'register' || !organisationCode.trim()) return undefined
+  let cancelled = false
+  ;(async () => {
+    try {
+      const organisation = await lookupOrganisation(organisationCode)
+      const roles = await registrationApi(`/public/organisations/${organisation.organisation_id}/registration-roles`)
+      if (!cancelled) {
+        setOrganisationId(organisation.organisation_id)
+        setOrganisationName(organisation.organisation_name)
+        setRegistrationRoles(Array.isArray(roles) ? roles : [])
+        setRegisterRole(roles[0]?.key || '')
+      }
+    } catch (err) {
+      if (!cancelled) setError(err.message || 'Could not load registration roles.')
+    }
+  })()
+  return () => { cancelled = true }
+}, [authMode, organisationCode])
   const [message, setMessage] = useState('')
   const [activeSection, setActiveSection] = useState('overview')
   const [eventFilter, setEventFilter] = useState('all')
@@ -544,6 +574,27 @@ async function handleApproveUser(id) {
   }
 }
 
+  async function handleRejectUser(id) {
+    setError('')
+    setMessage('')
+    try {
+      await registrationApi(
+        `/organisations/${organisationId}/users/${id}/reject`,
+        { method: 'POST' },
+        token
+      )
+      const pendingData = await registrationApi(
+        `/organisations/${organisationId}/users/pending`,
+        {},
+        token
+      )
+      setPendingUsers(Array.isArray(pendingData) ? pendingData : pendingData.users || [])
+      setMessage('User access request rejected.')
+    } catch (err) {
+      setError(err.message || 'User rejection failed.')
+    }
+  }
+
   async function handleApproveDevice(id) {
   setError('')
   setMessage('')
@@ -785,7 +836,7 @@ async function handleApproveUser(id) {
       />
     </div>
 
-    <label htmlFor="registerRole">Hospital role</label>
+    <label htmlFor="registerRole">Requested organisation role</label>
     <div className="input-wrap">
       <span className="input-icon">✳</span>
       <select
@@ -793,8 +844,7 @@ async function handleApproveUser(id) {
         value={registerRole}
         onChange={(e) => setRegisterRole(e.target.value)}
       >
-        <option value="doctor">Doctor</option>
-        <option value="nurse">Nurse</option>
+        {registrationRoles.map((role) => <option key={role.key} value={role.key}>{role.display_name}</option>)}
       </select>
     </div>
 
@@ -827,8 +877,8 @@ async function handleApproveUser(id) {
 
     {error && <div className="notice notice-error">{error}</div>}
 
-    <button className="login-submit" type="submit" disabled={loading}>
-      {loading ? 'SUBMITTING…' : 'REQUEST ACCOUNT'} <span>↗</span>
+    <button className="login-submit" type="submit" disabled={loading || registrationRoles.length === 0}>
+      {loading ? 'SUBMITTING…' : registrationRoles.length === 0 ? 'ENTER ORGANISATION CODE FIRST' : 'REQUEST ACCOUNT'} <span>↗</span>
     </button>
 
     <button
@@ -1020,6 +1070,7 @@ async function handleApproveUser(id) {
 >
   Register this browser →
 </button>
+    <p className="text-button" style={{ marginTop: 12 }}><a href="/apply-organisation">Apply for an organisation</a> · <a href="/platform-admin">Platform admin</a></p>
     <button
       className="text-button"
       type="button"
@@ -1047,6 +1098,14 @@ async function handleApproveUser(id) {
 
   return (
     <div className="command-app">
+      <button
+  className="theme-toggle"
+  onClick={() => setTheme(
+    theme === 'dark' ? 'light' : 'dark'
+  )}
+>
+  {theme === 'dark' ? '☀ Light Mode' : '☾ Dark Mode'}
+</button>
       <aside className={`command-sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
         <div className="sidebar-brand">
           <span className="brand-mark"><span /></span>
@@ -1251,7 +1310,8 @@ async function handleApproveUser(id) {
         </tr>
       </thead>
       <tbody>
-        {pendingUsers.map((pendingUser) => {
+                {/* Each card shows one user who is waiting for organisation approval. */}
+{pendingUsers.map((pendingUser) => {
           const id = pendingUser.user_id || pendingUser.id
 
           return (
@@ -1279,6 +1339,13 @@ async function handleApproveUser(id) {
                   disabled={!id}
                 >
                   Approve account
+                </button>
+                <button
+                  className="revoke-button"
+                  onClick={() => handleRejectUser(id)}
+                  disabled={!id}
+                >
+                  Reject request
                 </button>
               </td>
             </tr>

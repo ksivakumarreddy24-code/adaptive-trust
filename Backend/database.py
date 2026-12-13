@@ -64,6 +64,7 @@ def check_database():
         return False
 
 
+# Store a one-way hash of session and invitation tokens instead of the original token.
 def hash_token(token):
     """
     Convert a session token into a SHA-256 hash.
@@ -138,11 +139,12 @@ def create_session(
             # Lock the user to serialize concurrent logins.
             cursor.execute(
                 """
-                SELECT id
-                FROM users
-                WHERE organisation_id = %s
-                  AND id = %s
-                  AND is_active = TRUE
+                SELECT u.id
+                FROM users u
+                JOIN organisations o ON o.id = u.organisation_id AND o.is_active = TRUE
+                WHERE u.organisation_id = %s
+                  AND u.id = %s
+                  AND u.is_active = TRUE
                 FOR UPDATE
                 """,
                 (organisation_id, user_id),
@@ -246,6 +248,8 @@ def create_challenge(session_id, session_token):
             cursor.execute("""
                 SELECT s.organisation_id, s.device_id
                 FROM sessions s
+                JOIN organisations o
+                  ON o.id = s.organisation_id AND o.is_active = TRUE
                 JOIN devices d
                   ON d.id = s.device_id
                  AND d.organisation_id = s.organisation_id

@@ -68,6 +68,7 @@ def get_optional_ml_assessment(ml_event: dict[str, Any]) -> dict | None:
     return None
 
 
+# Re-check the organisation, user, device and session before allowing protected access.
 def evaluate_access_request(
     connection: Any,
     organisation_id: UUID,
@@ -90,6 +91,8 @@ def evaluate_access_request(
                    d.status,
                    u.is_active
             FROM sessions s
+            JOIN organisations o
+              ON o.id = s.organisation_id AND o.is_active = TRUE
             JOIN devices d
               ON d.organisation_id = s.organisation_id
              AND d.id = s.device_id

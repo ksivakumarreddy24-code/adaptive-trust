@@ -16,6 +16,7 @@ from risk_signals import collect_risk_signals
 logger = logging.getLogger(__name__)
 
 
+# This middleware checks every protected request before it reaches hospital records.
 class AdaptiveTrustMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
@@ -53,10 +54,13 @@ class AdaptiveTrustMiddleware(BaseHTTPMiddleware):
                 with connection.cursor() as cursor:
                     cursor.execute(
                         """
-                        SELECT organisation_id, id, device_verified_at
-                        FROM sessions
-                        WHERE token_hash = %s
-                          AND status = 'active'
+                        SELECT s.organisation_id, s.id, s.device_verified_at
+                        FROM sessions s
+                        JOIN organisations o
+                          ON o.id = s.organisation_id AND o.is_active = TRUE
+                        WHERE s.token_hash = %s
+                          AND s.status = 'active'
+                          AND s.expires_at > CURRENT_TIMESTAMP
                         """,
                         (token_hash,),
                     )

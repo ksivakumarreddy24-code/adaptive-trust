@@ -1,103 +1,31 @@
-# AdaptiveTrust — Mentor Demo Guide
+# AdaptiveTrust — Mentor / Investor Demo Guide
 
-## What this build includes
+Use `ONBOARDING_SETUP.md` for database migration, environment setup, Platform Super Admin bootstrap, Windows/Git Bash run commands, and the detailed five-minute demo script.
 
-This review build groups the implementation through Batch 7:
+## Existing security gateway features retained
 
 - Multi-tenant hospital dashboard with overview, devices and sessions.
-- Unified security intelligence: events, analytics and alerts.
+- Security intelligence: events, analytics and alerts.
 - Global location map and organisation building/floor/zone management.
 - Temporary QR location check-in flow.
-- Organisation security policies:
-  - Require MFA for all active users.
-  - Require administrator device approval.
-  - Idle timeout and absolute session lifetime.
-  - Monitor, challenge and restrict risk thresholds.
-  - Policy change history.
-- Login MFA verification using the 6-digit authenticator code.
-- Organisation policy enforcement in login, MFA session creation, gateway session checks and risk decisions.
-- React hook-order correction and removal of duplicate API helper exports.
+- Organisation security policies, MFA login, device approval and session controls.
+- Ed25519 browser identity and session device challenge verification.
+- Role-based access control with organisation-scoped permissions.
+- Rule-based risk scoring and security-event recording.
 
-## Important before the demo
+## New onboarding screens
 
-**Apply migration 007 to `adaptivetrust_test` only before starting the updated backend.**
+- `/apply-organisation`: organisation application form.
+- `/platform-admin`: separate Platform Super Admin login, review/approval/rejection, and organisation suspend/reactivate controls.
+- `/accept-invitation`: one-use first-admin invitation acceptance and first-browser activation.
 
-The login flow now loads the organisation policy. If the policy tables do not exist, login will fail. Do not apply this migration to the main `adaptivetrust` database until the test workflow has been reviewed.
+## Important safety notes
 
-In pgAdmin:
-1. Connect to PostgreSQL.
-2. Select the `adaptivetrust_test` database.
-3. Open Query Tool.
-4. Open and execute `Database/migrations/007_organisation_security_policies.sql`.
-5. Confirm these tables exist:
-   - `organisation_security_policies`
-   - `organisation_policy_audit`
+- Run automated tests only against `adaptivetrust_test`; existing integration tests enforce this.
+- Do not enable mandatory MFA for all users until each active user has enrolled. The existing policy logic prevents a lockout when the policy is changed through the policy API.
+- Keep `.env`, demo private keys, database dumps and local backups out of source control and shared archives. The original uploaded archive contained local environment and demo secret files; the packaged update excludes them. Rotate any device keys that were exposed in prior shared copies.
+- IP geolocation is approximate. QR check-in is the current indoor-location method. BLE and advanced biometric claims are not part of this verified demo.
 
-Do not reset or reseed either database.
+## Current validation boundary
 
-## Backend setup
-
-Use the existing `Backend/.env` on your own computer. Do not share it or commit it.
-
-The safe variable template is `Backend/.env.example`. Make sure your local database configuration points to the test database for this demo.
-
-From Git Bash:
-
-```bash
-cd Backend
-source venv/Scripts/activate
-DB_NAME=adaptivetrust_test uvicorn main:app --reload
-```
-
-Backend API documentation:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-## Frontend setup
-
-Create `Frontend/.env.local` from `Frontend/.env.example` and set `VITE_ORGANISATION_ID` to the hospital demo organisation UUID in `adaptivetrust_test`.
-
-From a second Git Bash terminal:
-
-```bash
-cd Frontend
-npm ci
-npm run dev
-```
-
-Open the local Vite URL printed in the terminal.
-
-`node_modules` is intentionally excluded from this source ZIP. Install dependencies on the Windows machine with `npm ci`; do not reuse a `node_modules` directory copied from another operating system.
-
-## Suggested mentor walkthrough
-
-1. Sign in with the existing hospital demo administrator and its approved device.
-2. Show the command-centre overview: sessions, devices and security activity.
-3. Open **Security intelligence** to show risk analytics, event filters and alerts.
-4. Open **Global location map** and **Location management** to show the geographic and QR-based indoor location model.
-5. Open **Security policies**:
-   - Change the idle timeout and absolute session duration.
-   - Adjust risk thresholds while keeping them in increasing order.
-   - Save and show the audit history.
-6. Demonstrate MFA login using an account that has already enrolled an authenticator.
-
-### MFA safety
-
-Do not switch on **Require MFA for all active users** until every active user has enrolled. The backend now rejects that policy change if any active user has not enrolled, preventing an organisation-wide login lockout.
-
-### Device approval
-
-When device approval is required, only active/approved devices can authenticate. If the setting is disabled, pending devices may authenticate; revoked devices remain blocked.
-
-## Validation status for this handover
-
-- Backend Python source: `compileall` passed.
-- Frontend ESLint: 0 errors, 0 warnings.
-- A full Vite production build was not verified in this Linux review environment because the uploaded `node_modules` contained Windows-specific native dependencies. Run `npm ci` and `npm run build` on the Windows development machine.
-- Database migration and live API integration have not been run as part of preparing this ZIP. Complete those against `adaptivetrust_test` before the mentor demonstration.
-
-## Security and packaging notes
-
-This review ZIP intentionally excludes `.env` files, private demo keys, database files, backups, GeoIP database files, `.git` history and `node_modules`. Keep those local and out of source control.
+Python compilation and the focused non-database test set passed (53 tests). ESLint passed. Full PostgreSQL integration tests, live migration application, SMTP delivery and the Vite production build remain to be run in the user's Windows/PostgreSQL environment; details and exact commands are in `ONBOARDING_SETUP.md`.

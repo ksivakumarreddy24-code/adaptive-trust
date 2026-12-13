@@ -421,3 +421,6 @@ The project provides a foundation for continuous access evaluation instead of re
 **Repository:** https://github.com/ksivakumarreddy24-code/adaptive-trust
 
 **Project:** AdaptiveTrust – Zero-Trust Security Gateway
+## Organisation onboarding and demo setup
+
+See [ONBOARDING_SETUP.md](ONBOARDING_SETUP.md) for the Platform Super Admin bootstrap, organisation application and first-admin invitation flow, SMTP/OTP configuration, migration `014`, Windows/Git Bash setup commands, and the five-minute investor demo sequence.

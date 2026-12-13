@@ -231,6 +231,7 @@ def list_roles(connection: Any, organisation_id: UUID) -> list[dict[str, Any]]:
     ]
 
 
+# Return only roles that this organisation allows people to request during registration.
 def get_registration_roles(
     connection: Any,
     organisation_id: UUID,
@@ -240,16 +241,18 @@ def get_registration_roles(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT key, display_name
-            FROM roles
-            WHERE organisation_id = %s AND self_registerable = TRUE
-            ORDER BY display_name
+            SELECT r.key, r.display_name
+            FROM roles r
+            JOIN organisations o ON o.id = r.organisation_id AND o.is_active = TRUE
+            WHERE r.organisation_id = %s AND r.self_registerable = TRUE
+            ORDER BY r.display_name
             """,
             (organisation_id,),
         )
         return [{"key": r[0], "display_name": r[1]} for r in cursor.fetchall()]
 
 
+# Check the requested role in this organisation; an organisation code never grants admin rights.
 def is_self_registerable_role(
     connection: Any,
     organisation_id: UUID,
@@ -258,8 +261,9 @@ def is_self_registerable_role(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT 1 FROM roles
-            WHERE organisation_id = %s AND key = %s AND self_registerable = TRUE
+            SELECT 1 FROM roles r
+            JOIN organisations o ON o.id = r.organisation_id AND o.is_active = TRUE
+            WHERE r.organisation_id = %s AND r.key = %s AND r.self_registerable = TRUE
             """,
             (organisation_id, role_key),
         )

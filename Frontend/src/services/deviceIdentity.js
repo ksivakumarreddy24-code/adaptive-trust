@@ -2,6 +2,7 @@
 const DATABASE_NAME = 'adaptivetrust-browser-identity'
 const STORE_NAME = 'device-identities'
 
+// Keep this browser's private device key in IndexedDB for later challenge signing.
 function openDatabase() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, 1)
@@ -169,4 +170,13 @@ export async function signBrowserChallenge(id, expectedDeviceId, nonce) {
   let binary = ''
   for (const byte of signatureBytes) binary += String.fromCharCode(byte)
   return btoa(binary)
+}
+
+// Bind an invitation-created key pair to the same organisation/email identity
+// used by the normal hospital login flow. The private CryptoKey remains local.
+export async function saveBrowserIdentity(id, identity, deviceId) {
+  if (!identity?.privateKey || !identity?.publicKey || !deviceId) {
+    throw new Error('The invited browser identity could not be saved.');
+  }
+  await saveIdentity({ id, privateKey: identity.privateKey, publicKey: identity.publicKey, deviceId });
 }

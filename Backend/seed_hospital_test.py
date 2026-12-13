@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 from typing import Any
 from getpass import getpass
 from pathlib import Path
@@ -36,6 +37,7 @@ def ask_password(label):
         return password
 
 
+    # Create demo users only in the dedicated test database.
 def main():
     if os.getenv("DB_NAME") != "adaptivetrust_test":
         raise RuntimeError(
@@ -54,6 +56,7 @@ def main():
     nurse_password = ask_password("Nurse")
 
     organisation_id = uuid4()
+    organisation_code = "AT-" + secrets.token_hex(5).upper()
 
     accounts: list[dict[str, Any]] = [
         {
@@ -101,6 +104,7 @@ def main():
 
     secrets_data = {
         "organisation_id": str(organisation_id),
+        "organisation_code": organisation_code,
         "organisation_name": ORGANISATION_NAME,
         "accounts": [],
     }
@@ -121,10 +125,10 @@ def main():
 
                 cursor.execute(
                     """
-                    INSERT INTO organisations (id, name)
-                    VALUES (%s, %s)
+                    INSERT INTO organisations (id, name, organisation_type, organisation_code)
+                    VALUES (%s, %s, 'hospital', %s)
                     """,
-                    (organisation_id, ORGANISATION_NAME),
+                    (organisation_id, ORGANISATION_NAME, organisation_code),
                 )
 
                 for account in accounts:
@@ -263,6 +267,7 @@ def main():
 
         print("\nDemo hospital created successfully.")
         print("Organisation ID:", organisation_id)
+        print("Organisation code:", organisation_code)
         print("\nAccounts and devices:")
 
         for account in accounts:

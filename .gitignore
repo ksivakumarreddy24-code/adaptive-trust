@@ -45,3 +45,5 @@ Backend/demo_secrets/
 *.tar.gz
 *.patch
 backups/
+Frontend/.env.*
+!Frontend/.env.example

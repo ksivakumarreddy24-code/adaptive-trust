@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import smtplib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from uuid import UUID
@@ -92,6 +93,7 @@ class OrganisationApplication(BaseModel):
     organisation_name: str = Field(min_length=2, max_length=150)
     organisation_type: Literal["hospital", "college", "school", "office", "enterprise", "other"]
     official_email: str = Field(min_length=5, max_length=255)
+    domain: str = Field(min_length=3, max_length=255)
     contact_name: str = Field(min_length=2, max_length=150)
     contact_phone: str | None = Field(default=None, max_length=30)
     address: str | None = Field(default=None, max_length=2000)
@@ -107,6 +109,14 @@ class OrganisationApplication(BaseModel):
         value = value.strip().lower()
         if "@" not in value or "." not in value.rsplit("@", 1)[-1]:
             raise ValueError("Enter a valid email address")
+        return value
+
+    @field_validator("domain")
+    @classmethod
+    def normalize_domain(cls, value: str) -> str:
+        value = value.strip().lower().removeprefix("https://").removeprefix("http://").strip("/")
+        if not value or " " in value or "." not in value or "@" in value:
+            raise ValueError("Enter a valid organisation domain, such as example.org")
         return value
 
 
@@ -214,10 +224,10 @@ def submit_application(data: OrganisationApplication) -> dict[str, str]:
             raise HTTPException(status_code=409, detail="A pending application already exists for this official email")
         cur.execute(
             """INSERT INTO organisation_applications
-               (organisation_name, organisation_type, official_email, contact_name,
+               (organisation_name, organisation_type, official_email, domain, contact_name,
                 contact_phone, address, city, country, website, first_admin_name, first_admin_email)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-            (data.organisation_name.strip(), data.organisation_type, data.official_email,
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (data.organisation_name.strip(), data.organisation_type, data.official_email, data.domain,
              data.contact_name.strip(), data.contact_phone, data.address, data.city,
              data.country, data.website, data.first_admin_name.strip(), data.first_admin_email),
         )
@@ -232,18 +242,20 @@ def list_applications(status: Literal["pending", "approved", "rejected"] = "pend
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT id, organisation_name, organisation_type, official_email,
-                      contact_name, contact_phone, city, country, first_admin_name,
-                      first_admin_email, status, created_at, organisation_id, review_notes
+                      contact_name, contact_phone, city, country, domain, first_admin_name,
+                      first_admin_email, status, created_at, organisation_id, review_notes,
+                      (SELECT o.is_active FROM organisations o WHERE o.id=organisation_applications.organisation_id)
                FROM organisation_applications WHERE status=%s ORDER BY created_at DESC LIMIT 200""", (status,)
         )
         rows = cur.fetchall()
     keys = ("application_id", "organisation_name", "organisation_type", "official_email", "contact_name",
-            "contact_phone", "city", "country", "first_admin_name", "first_admin_email", "status",
-            "created_at", "organisation_id", "review_notes")
+            "contact_phone", "city", "country", "domain", "first_admin_name", "first_admin_email", "status",
+            "created_at", "organisation_id", "review_notes", "organisation_active")
     return {"applications": [dict(zip(keys, (str(v) if isinstance(v, UUID) else v for v in row))) for row in rows]}
 
 
 @router.post("/platform/applications/{application_id}/approve")
+# Approve the application, create the organisation and invite its first administrator.
 def approve_application(application_id: UUID, request: Request,
                         authorization: str | None = Header(default=None)) -> dict[str, str]:
     admin = _platform_admin(authorization)
@@ -252,7 +264,7 @@ def approve_application(application_id: UUID, request: Request,
     expires = datetime.now(timezone.utc) + timedelta(days=3)
     frontend = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
     with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("""SELECT organisation_name, organisation_type, first_admin_name, first_admin_email
+        cur.execute("""SELECT organisation_name, organisation_type, first_admin_name, first_admin_email, domain
                        FROM organisation_applications WHERE id=%s AND status='pending' FOR UPDATE""", (application_id,))
         app = cur.fetchone()
         if app is None:
@@ -260,10 +272,10 @@ def approve_application(application_id: UUID, request: Request,
         org_code = "AT-" + secrets.token_hex(5).upper()
         cur.execute(
             """INSERT INTO organisations
-               (name, organisation_type, branding, default_theme, organisation_code)
-               VALUES (%s,%s,'{}'::jsonb,'dark',%s)
+               (name, organisation_type, branding, default_theme, organisation_code, domain)
+               VALUES (%s,%s,'{}'::jsonb,'dark',%s,%s)
                RETURNING id, organisation_code""",
-            (app[0], app[1], org_code),
+            (app[0], app[1], org_code, app[4]),
         )
         org_id, org_code = cur.fetchone()
         cur.execute(
@@ -277,11 +289,13 @@ def approve_application(application_id: UUID, request: Request,
                reviewed_at=CURRENT_TIMESTAMP, organisation_id=%s WHERE id=%s""",
             (admin["id"], org_id, application_id),
         )
-        invitation_url = f"{frontend}/accept-invitation?token={token}"
+        invitation_url = f"{frontend}/accept-invitation#token={token}"
         try:
             _send_invitation_email(app[3], app[2], app[0], invitation_url)
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=f"Invitation email could not be sent: {exc}") from exc
+        except (RuntimeError, smtplib.SMTPException, OSError) as exc:
+            # The surrounding transaction rolls back the organisation, invitation,
+            # and application approval when delivery cannot be confirmed.
+            raise HTTPException(status_code=503, detail="Invitation email delivery failed. Check SMTP configuration and try again.") from exc
     return {"message": "Organisation approved and first-admin invitation emailed",
             "organisation_id": str(org_id), "organisation_code": org_code,
             "invitation_expires_at": expires.isoformat()}
@@ -304,9 +318,9 @@ def reject_application(application_id: UUID, data: ReviewDecision,
 
 
 @router.post("/organisations/invitations/accept", status_code=201)
+# Accept a valid invitation once, then create the first organisation administrator and browser.
 def accept_invitation(data: InvitationAcceptance) -> dict[str, Any]:
     digest = hashlib.sha256(data.token.encode()).hexdigest()
-    password_hash = password_hasher.hash(data.password)
     # Verify Ed25519 public key shape before accepting the invitation.
     import base64
     try:
@@ -320,12 +334,13 @@ def accept_invitation(data: InvitationAcceptance) -> dict[str, Any]:
             """SELECT i.id, i.organisation_id, i.email, i.full_name, o.organisation_code
                FROM organisation_invitations i JOIN organisations o ON o.id=i.organisation_id
                WHERE i.token_hash=%s AND i.accepted_at IS NULL AND i.revoked_at IS NULL
-                 AND i.expires_at>CURRENT_TIMESTAMP FOR UPDATE OF i""", (digest,)
+                 AND i.expires_at>CURRENT_TIMESTAMP AND o.is_active=TRUE FOR UPDATE OF i""", (digest,)
         )
         invitation = cur.fetchone()
         if invitation is None:
             raise HTTPException(status_code=400, detail="Invitation is invalid, expired or already used")
         invitation_id, org_id, email, full_name, org_code = invitation
+        password_hash = password_hasher.hash(data.password)
         cur.execute("SELECT id FROM users WHERE organisation_id=%s AND lower(email)=lower(%s)", (org_id, email))
         if cur.fetchone():
             raise HTTPException(status_code=409, detail="An account already exists for this invitation")
@@ -358,8 +373,26 @@ def accept_invitation(data: InvitationAcceptance) -> dict[str, Any]:
         device_id = cur.fetchone()[0]
         cur.execute("UPDATE organisation_invitations SET accepted_at=CURRENT_TIMESTAMP WHERE id=%s", (invitation_id,))
     return {"message": "First administrator account activated", "organisation_code": org_code,
-            "organisation_id": str(org_id), "user_id": str(user_id), "device_id": str(device_id),
+            "organisation_id": str(org_id), "user_id": str(user_id), "user_email": email, "device_id": str(device_id),
             "next_step": "Sign in using the invited email and enroll MFA if required by organisation policy."}
+
+@router.post("/platform/organisations/{organisation_id}/status")
+# Only a Platform Super Admin can suspend or reactivate an organisation.
+def set_organisation_status(
+    organisation_id: UUID,
+    active: bool,
+    authorization: str | None = Header(default=None),
+) -> dict[str, str]:
+    _platform_admin(authorization)
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE organisations SET is_active=%s WHERE id=%s RETURNING id",
+            (active, organisation_id),
+        )
+        if cur.fetchone() is None:
+            raise HTTPException(status_code=404, detail="Organisation not found")
+    return {"message": "Organisation reactivated" if active else "Organisation suspended"}
+
 
 @router.get("/organisations/lookup/{organisation_code}")
 def lookup_organisation(organisation_code: str) -> dict[str, str]:

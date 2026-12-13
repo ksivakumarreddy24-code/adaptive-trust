@@ -7,6 +7,7 @@ from argon2.exceptions import VerificationError, InvalidHashError
 
 password_hasher = PasswordHasher()
 
+# Check the email, password and organisation status before creating a login session.
 def authenticate_user(
     connection: Any,
     organisation_id: UUID,
@@ -24,16 +25,18 @@ def authenticate_user(
         cursor.execute(
             """
             SELECT
-                id,
-                organisation_id,
-                full_name,
-                email,
-                password_hash,
-                role,
-                is_active
-            FROM users
-            WHERE organisation_id = %s
-              AND LOWER(email) = LOWER(%s)
+                u.id,
+                u.organisation_id,
+                u.full_name,
+                u.email,
+                u.password_hash,
+                u.role,
+                u.is_active
+            FROM users u
+            JOIN organisations o ON o.id = u.organisation_id
+            WHERE u.organisation_id = %s
+              AND LOWER(u.email) = LOWER(%s)
+              AND o.is_active = TRUE
             """,
             (organisation_id, email),
         )
