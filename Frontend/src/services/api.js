@@ -239,3 +239,17 @@ export function verifySessionDeviceChallenge(sessionId, token, nonce, signature)
     body: JSON.stringify({ nonce, signature }),
   })
 }
+
+export async function lookupOrganisation(code) {
+  const response = await fetch(
+    `/api/organisations/lookup/${encodeURIComponent(code.trim())}`
+  )
+
+  const data = await response.json()
+
+  if (!response.ok) {
+    throw new Error(data.detail || "Organisation lookup failed")
+  }
+
+  return data
+}

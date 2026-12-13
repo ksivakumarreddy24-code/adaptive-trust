@@ -5,10 +5,17 @@ import LocationManagement from './components/LocationManagement'
 import SecurityIntelligence from './components/SecurityIntelligence'
 import PolicySettings from './components/PolicySettings'
 import SystemSimulator from './components/SystemSimulator'
-import {getOrCreateBrowserIdentity,saveBrowserDeviceId,signBrowserChallenge,} from './services/deviceIdentity'
+import {
+  getOrCreateBrowserIdentity,
+  getBrowserIdentity,
+  saveBrowserDeviceId,
+  signBrowserChallenge,
+} from './services/deviceIdentity'
+
 import {
   login,
   getHealth,
+  lookupOrganisation,
   getDashboardSummary,
   getDashboardEvents,
   getDevices,
@@ -23,12 +30,9 @@ import {
 } from './services/api'
 
 
-const ORGANISATION_ID = import.meta.env.VITE_ORGANISATION_ID
-if (!ORGANISATION_ID) {
-  throw new Error('VITE_ORGANISATION_ID is missing from the frontend environment.')
-}
-function deviceStorageKey(email) {
-  return `adaptivetrust.device.${ORGANISATION_ID}.${email.trim().toLowerCase()}`
+const DEMO_ORGANISATION_ID = import.meta.env.VITE_organisationId
+function deviceStorageKey(organisationId, email) {
+  return `adaptivetrust.device.${organisationId}.${email.trim().toLowerCase()}`
 }
 async function registrationApi(path, options = {}, token = '') {
   const response = await fetch(`/api${path}`, {
@@ -83,7 +87,6 @@ function MetricCard({ icon, label, value, note, tone = 'green' }) {
     </article>
   )
 }
-
 function App() {
 const [deviceName, setDeviceName] = useState('My Browser')
 const [enrollMfaCode, setEnrollMfaCode] = useState('')
@@ -97,10 +100,27 @@ const [registerPassword, setRegisterPassword] = useState('')
 const [showRegisterPassword, setShowRegisterPassword] = useState(false)
 const [registerRole, setRegisterRole] = useState('doctor')
 const [pendingUsers, setPendingUsers] = useState([])
+const [organisationId, setOrganisationId] = useState(
+  () => localStorage.getItem("adaptivetrust.organisation_id") ||
+    DEMO_ORGANISATION_ID || ""
+)
+const [organisationName, setOrganisationName] = useState(
+  () => localStorage.getItem("adaptivetrust.organisation_name") ||
+    "AdaptiveTrust Hospital Demo"
+)
+useEffect(() => {
+  if (organisationId) {
+    localStorage.setItem("adaptivetrust.organisation_id", organisationId)
+  }
+
+  localStorage.setItem("adaptivetrust.organisation_name", organisationName)
+}, [organisationId, organisationName])
+const [organisationCode, setOrganisationCode] = useState("")
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [deviceId, setDeviceId] = useState('')
+  // const [deviceId, setDeviceId] = useState('')
+  const [, setDeviceId] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [pendingMfa, setPendingMfa] = useState(null)
   const [mfaCode, setMfaCode] = useState('')
@@ -124,7 +144,8 @@ const [pendingUsers, setPendingUsers] = useState([])
   const [searchTerm, setSearchTerm] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
-  async function completeDeviceVerifiedLogin(session, authenticatedUser, accountEmail, registeredDeviceId) {
+  async function completeDeviceVerifiedLogin(session, authenticatedUser, accountEmail, registeredDeviceId,activeOrganisationId
+) {
     const sessionToken = session?.session_token
     const sessionId = session?.session_id
 
@@ -132,7 +153,7 @@ const [pendingUsers, setPendingUsers] = useState([])
       throw new Error('Authentication did not return a valid session.')
     }
 
-    const identityId = `${ORGANISATION_ID}:${accountEmail.trim().toLowerCase()}`
+    const identityId = `${activeOrganisationId}:${accountEmail.trim().toLowerCase()}`
     const challenge = await createSessionDeviceChallenge(sessionId, sessionToken)
     const signature = await signBrowserChallenge(
       identityId,
@@ -159,54 +180,74 @@ const [pendingUsers, setPendingUsers] = useState([])
   }
 
   async function handleLogin(event) {
-    event.preventDefault()
-    setLoading(true)
-    setError('')
-    setMessage('')
+  event.preventDefault()
+  setLoading(true)
+  setError('')
+  setMessage('')
 
-    try {
-      const result = await login({
-        organisation_id: ORGANISATION_ID,
-        email,
-        password,
-        device_id: deviceId,
-      })
+  try {
+    const normalizedEmail = email.trim().toLowerCase()
 
-      if (!['admin', 'doctor', 'nurse'].includes(result.user?.role)) {
-        throw new Error('Your account role is not enabled for this hospital demo.')
-      }
-
-      if (result.mfa_required && result.challenge_id && result.challenge_token) {
-        setPendingMfa({
-          challenge_id: result.challenge_id,
-          challenge_token: result.challenge_token,
-          user: result.user,
-          deviceId,
-        })
-        setPassword('')
-        return
-      }
-
-      const session = result.session || result
-      if (!session.session_token || !session.session_id) {
-        throw new Error(
-          result.message ||
-          'Login did not return a session. If MFA is enabled, complete the MFA verification flow.'
-        )
-      }
-
-      await completeDeviceVerifiedLogin(
-        session,
-        result.user,
-        email,
-        deviceId
-      )
-    } catch (err) {
-      setError(err.message || 'Unable to sign in.')
-    } finally {
-      setLoading(false)
+    if (!normalizedEmail || !password) {
+      throw new Error('Enter your email address and password.')
     }
+
+    const organisation = await lookupOrganisation(organisationCode)
+    const activeOrganisationId = organisation.organisation_id
+
+setOrganisationId(activeOrganisationId)
+setOrganisationName(organisation.organisation_name)
+    const identityId = `${activeOrganisationId}:${normalizedEmail}`
+    const browserIdentity = await getBrowserIdentity(identityId)
+    const registeredDeviceId = browserIdentity.deviceId
+
+    setDeviceId(registeredDeviceId)
+
+    const result = await login({
+      organisation_id: activeOrganisationId,
+      email: normalizedEmail,
+      password,
+      device_id: registeredDeviceId,
+    })
+
+    if (!['admin', 'doctor', 'nurse'].includes(result.user?.role)) {
+      throw new Error('Your account role is not enabled for this hospital demo.')
+    }
+
+    if (result.mfa_required && result.challenge_id && result.challenge_token) {
+      setPendingMfa({
+        challenge_id: result.challenge_id,
+        challenge_token: result.challenge_token,
+        user: result.user,
+        deviceId: registeredDeviceId,
+        organisationId: activeOrganisationId,
+      })
+      setPassword('')
+      return
+    }
+
+    const session = result.session || result
+
+    if (!session.session_token || !session.session_id) {
+      throw new Error(
+        result.message ||
+        'Login did not return a session. If MFA is enabled, complete the MFA verification flow.'
+      )
+    }
+
+    await completeDeviceVerifiedLogin(
+      session,
+      result.user,
+      normalizedEmail,
+      registeredDeviceId,
+      activeOrganisationId
+    )
+  } catch (err) {
+    setError(err.message || 'Unable to sign in.')
+  } finally {
+    setLoading(false)
   }
+}
 
   async function handleRegister(event) {
     event.preventDefault()
@@ -214,11 +255,16 @@ const [pendingUsers, setPendingUsers] = useState([])
     setError('')
     setMessage('')
 
+    const organisation = await lookupOrganisation(organisationCode)
+    const activeOrganisationId = organisation.organisation_id
+
+    setOrganisationId(activeOrganisationId)
+    setOrganisationName(organisation.organisation_name)
     try {
       await registrationApi('/auth/register', {
         method: 'POST',
         body: JSON.stringify({
-          organisation_id: ORGANISATION_ID,
+          organisation_id: activeOrganisationId,
           full_name: registerName.trim(),
           email: registerEmail.trim().toLowerCase(),
           password: registerPassword,
@@ -254,7 +300,7 @@ async function handleRequestEnrollmentOtp() {
     await registrationApi('/auth/devices/email-otp/request', {
       method: 'POST',
       body: JSON.stringify({
-        organisation_id: ORGANISATION_ID,
+        organisation_id: DEMO_ORGANISATION_ID,
         email: normalizedEmail,
         password,
       }),
@@ -278,7 +324,7 @@ async function handleRequestEnrollmentOtp() {
     setMessage('')
 
     const normalizedEmail = email.trim().toLowerCase()
-    const identityId = `${ORGANISATION_ID}:${normalizedEmail}`
+    const identityId = `${organisationId}:${normalizedEmail}`
 
     try {
       // Generate or reuse this browser's Ed25519 identity.
@@ -287,7 +333,7 @@ async function handleRequestEnrollmentOtp() {
       const result = await registrationApi('/auth/devices/register', {
         method: 'POST',
         body: JSON.stringify({
-          organisation_id: ORGANISATION_ID,
+          organisation_id: organisationId,
           email: normalizedEmail,
           password,
           device_name: deviceName.trim(),
@@ -301,9 +347,10 @@ async function handleRequestEnrollmentOtp() {
       await saveBrowserDeviceId(identityId, result.device_id)
 
       localStorage.setItem(
-        deviceStorageKey(normalizedEmail),
+        deviceStorageKey(organisationId, normalizedEmail),
         result.device_id
       )
+
 
       setEmail(normalizedEmail)
       setDeviceId(result.device_id)
@@ -337,7 +384,8 @@ async function handleRequestEnrollmentOtp() {
         result,
         pendingMfa.user,
         pendingMfa.user.email,
-        pendingMfa.deviceId
+        pendingMfa.deviceId,
+        pendingMfa.organisationId
       )
       setPendingMfa(null)
       setMfaCode('')
@@ -374,7 +422,7 @@ async function handleRequestEnrollmentOtp() {
           setSessions(Array.isArray(sessionData) ? sessionData : sessionData.sessions || [])
           try {
   const pendingData = await registrationApi(
-    `/organisations/${ORGANISATION_ID}/users/pending`,
+    `/organisations/${organisationId}/users/pending`,
     {},
     token
   )
@@ -391,9 +439,9 @@ async function handleRequestEnrollmentOtp() {
         } else {
           const [summaryData, eventData, deviceData, sessionData] =
             await Promise.all([
-              getDashboardSummary(ORGANISATION_ID, token),
-              getDashboardEvents(ORGANISATION_ID, token),
-              getDevices(ORGANISATION_ID, token),
+              getDashboardSummary(organisationId, token),
+              getDashboardEvents(organisationId, token),
+              getDevices(organisationId, token),
               getMySessions(token),
             ])
           if (cancelled) return
@@ -403,7 +451,7 @@ async function handleRequestEnrollmentOtp() {
           setSessions(Array.isArray(sessionData) ? sessionData : sessionData.sessions || [])
           try {
   const pendingData = await registrationApi(
-    `/organisations/${ORGANISATION_ID}/users/pending`,
+    `/organisations/${organisationId}/users/pending`,
     {},
     token
   )
@@ -425,7 +473,7 @@ async function handleRequestEnrollmentOtp() {
 
     loadDashboard()
     return () => { cancelled = true }
-  }, [token, user])
+  }, [token, user,organisationId])
 
   async function refreshDashboard() {
     if (!token) return
@@ -444,9 +492,9 @@ async function handleRequestEnrollmentOtp() {
       } else {
         const [summaryData, eventData, deviceData, sessionData] =
           await Promise.all([
-            getDashboardSummary(ORGANISATION_ID, token),
-            getDashboardEvents(ORGANISATION_ID, token),
-            getDevices(ORGANISATION_ID, token),
+            getDashboardSummary(organisationId, token),
+            getDashboardEvents(organisationId, token),
+            getDevices(organisationId, token),
             getMySessions(token),
           ])
         setSummary(summaryData)
@@ -468,14 +516,14 @@ async function handleApproveUser(id) {
 
   try {
     await registrationApi(
-      `/organisations/${ORGANISATION_ID}/users/${id}/approve`,
+      `/organisations/${organisationId}/users/${id}/approve`,
       { method: 'POST' },
       token
     )
 
     // Refresh the pending-user list immediately.
     const pendingData = await registrationApi(
-      `/organisations/${ORGANISATION_ID}/users/pending`,
+      `/organisations/${organisationId}/users/pending`,
       {},
       token
     )
@@ -501,7 +549,7 @@ async function handleApproveUser(id) {
   setMessage('')
 
   try {
-    await approveDevice(ORGANISATION_ID, id, token)
+    await approveDevice(organisationId, id, token)
     setMessage('Device approved successfully.')
     await refreshDashboard()
   } catch (err) {
@@ -514,7 +562,7 @@ async function handleApproveUser(id) {
     setError('')
     setMessage('')
     try {
-      await revokeDevice(ORGANISATION_ID, id, token)
+      await revokeDevice(organisationId, id, token)
       setMessage('Device revocation request completed.')
       await refreshDashboard()
     } catch (err) {
@@ -659,12 +707,33 @@ async function handleApproveUser(id) {
               <p>Sign in to your security command centre.</p>
             </div>
 
-           {!pendingMfa && authMode === 'login' && <form className="login-form" onSubmit={handleLogin}> 
+           {/* {!pendingMfa && authMode === 'login' && <form className="login-form" onSubmit={handleLogin}> 
               <label htmlFor="email">Email address</label>
               <div className="input-wrap">
                 <span className="input-icon">✉</span>
                 <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@hospital-demo.test" autoComplete="username" required />
-              </div>
+              </div> */}
+              {!pendingMfa && authMode === 'login' && <form className="login-form" onSubmit={handleLogin}> 
+                <label htmlFor="organisationCode">Organisation code</label>
+                <div className="input-wrap">
+                  <span className="input-icon">⌂</span>
+                  <input
+                    id="organisationCode"
+                    type="text"
+                    value={organisationCode}
+                    onChange={(event) =>
+                      setOrganisationCode(event.target.value.toUpperCase())
+                    }
+                    placeholder="Organisation code (e.g. AT-B9B8CD3F57)"
+                    required
+                  />
+                </div>
+
+  <label htmlFor="email">Email address</label>
+  <div className="input-wrap">
+    <span className="input-icon">✉</span>
+    <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="admin@hospital-demo.test" autoComplete="username" required />
+  </div>
 
               <label htmlFor="password">Password</label>
               <div className="input-wrap">
@@ -673,11 +742,11 @@ async function handleApproveUser(id) {
                 <button className="show-password" type="button" onClick={() => setShowPassword((value) => !value)}>{showPassword ? 'HIDE' : 'SHOW'}</button>
               </div>
 
-              <label htmlFor="deviceId">Registered device ID</label>
-              <div className="input-wrap">
-                <span className="input-icon">▣</span>
-                <input id="deviceId" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="Your approved device ID" required />
-              </div>
+              {/* <label htmlFor="deviceId">Registered device ID</label> */}
+              {/* <div className="input-wrap">
+                <span className="input-icon">▣</span> */}
+                {/* <input id="deviceId" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="Your approved device ID" required />
+              </div> */}
 
               {error && <div className="notice notice-error">{error}</div>}
               <button className="login-submit" type="submit" disabled={loading}>
@@ -939,7 +1008,7 @@ async function handleApproveUser(id) {
 {!pendingMfa && authMode === 'login' && (
   <div className="auth-switch">
     {message && <div className="notice notice-success">{message}</div>}
-    <p>New to this hospital workspace?</p>
+    <p>New browser or new to this hospital workspace?</p>
     <button
   className="text-button"
   type="button"
@@ -1080,7 +1149,11 @@ async function handleApproveUser(id) {
 
           <section className="welcome-row" id="overview">
             <div><div className="eyebrow"><span className="live-dot" /> LIVE SECURITY INTELLIGENCE</div><h2>Command centre<span className="green-period">.</span></h2><p>Monitor identities, devices and access activity across your environment.</p></div>
-            <div className="welcome-meta"><span>ORGANISATION</span><strong>AdaptiveTrust Hospital Demo</strong><small>ORG · {shortId(ORGANISATION_ID)}</small></div>
+            <div className="welcome-meta">
+            <span>ORGANISATION</span>
+            <strong>{organisationName}</strong>
+            <small>ORG · {shortId(organisationId)}</small>
+          </div>
           </section>
 
           <section className="metrics-grid">
@@ -1234,34 +1307,34 @@ async function handleApproveUser(id) {
 
           <section id="intelligence">
             <SecurityIntelligence
-              organisationId={ORGANISATION_ID}
+              organisationId={organisationId}
               token={token}
             />
           </section>
 
           <section id="global-map">
             <GlobalLocationMap
-              organisationId={ORGANISATION_ID}
+              organisationId={organisationId}
               token={token}
             />
           </section>
 
           <section id="locations">
             <LocationManagement
-              organisationId={ORGANISATION_ID}
+              organisationId={organisationId}
               token={token}
             />
           </section>
 
           <section id="policies">
             <PolicySettings
-              organisationId={ORGANISATION_ID}
+              organisationId={organisationId}
               token={token}
             />
           </section>
 
           <section id="simulator">
-            <SystemSimulator organisationId={ORGANISATION_ID} token={token} />
+            <SystemSimulator organisationId={organisationId} token={token} />
           </section>
 
           <footer className="command-footer"><span>ADAPTIVETRUST <b>●</b> ZERO-TRUST SECURITY</span><span>{loading ? 'SYNCING SECURITY DATA…' : 'SYSTEM MONITORING ACTIVE'}</span><span>HOSPITAL DEMO ENVIRONMENT</span></footer>

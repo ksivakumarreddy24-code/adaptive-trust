@@ -102,7 +102,13 @@ def test_data() -> Generator[dict[str, Any], Any, Any]:
     with get_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
-                "INSERT INTO organisations (id, name) VALUES (%s, %s)",
+                """
+                INSERT INTO organisations (id, name, organisation_code)
+                VALUES (
+                    %s, %s,
+                    'AT-TEST-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10))
+                )
+                """,
                 (organisation_id, "AdaptiveTrust Automated Test Organisation"),
             )
             cursor.executemany(

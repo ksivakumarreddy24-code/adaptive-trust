@@ -17,6 +17,19 @@ from mfa.schemas import (MFAEnableRequest,MFAVerifyRequest,)
 from mfa.service import (is_mfa_enabled,setup_mfa,enable_mfa,create_login_challenge,verify_login_challenge,)
 from rate_limiter import (check_login_rate_limit,clear_login_rate_limit,)
 from security_headers import SecurityHeadersMiddleware
+from rbac import (
+    NURSING_RECORD_TYPES,
+    create_role,
+    get_organisation_profile,
+    get_permission_catalogue,
+    get_registration_roles,
+    get_user_permissions,
+    is_self_registerable_role,
+    list_roles,
+    set_role_permissions,
+    set_user_roles,
+    update_organisation_branding,
+)
 from rate_limiter import (check_login_rate_limit,clear_login_rate_limit,record_failed_login_attempt,)
 
 logger = logging.getLogger(__name__)
@@ -239,6 +252,44 @@ def require_admin(
             detail="Organisation access denied",
         )
 
+    return user
+
+
+def require_permission(
+    authorization: str | None,
+    organisation_id: UUID | None,
+    permission: str,
+) -> dict:
+    """Authenticate the session and require one named permission.
+
+    The organisation always comes from the authenticated session.
+    When a route also carries an organisation id in its URL, that id must
+    match the session organisation or the request is refused. Passing
+    organisation_id=None means the route has no URL organisation.
+    """
+
+    user = get_current_user(authorization)
+
+    if organisation_id is not None and user["organisation_id"] != organisation_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Organisation access denied",
+        )
+
+    with get_connection() as connection:
+        permissions = get_user_permissions(
+            connection,
+            user["organisation_id"],
+            user["user_id"],
+        )
+
+    if permission not in permissions:
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to perform this action",
+        )
+
+    user["permissions"] = permissions
     return user
 
 
@@ -1066,9 +1117,10 @@ def list_devices(
     authorization: str | None = Header(default=None),
 ):
 
-    require_admin(
+    require_permission(
         authorization,
         organisation_id,
+        "devices.view",
     )
 
     with get_connection() as connection:
@@ -1087,9 +1139,10 @@ def approve_registered_device(
     authorization: str | None = Header(default=None),
 ):
 
-    require_admin(
+    require_permission(
         authorization,
         organisation_id,
+        "devices.manage",
     )
 
     with get_connection() as connection:
@@ -1120,9 +1173,10 @@ def revoke_registered_device(
     authorization: str | None = Header(default=None),
 ):
 
-    require_admin(
+    require_permission(
         authorization,
         organisation_id,
+        "devices.manage",
     )
 
     with get_connection() as connection:
@@ -1306,9 +1360,10 @@ def dashboard_summary(
     authorization: str | None = Header(default=None),
 ):
 
-    require_admin(
+    require_permission(
         authorization,
         organisation_id,
+        "dashboard.view",
     )
 
     with get_connection() as connection:
@@ -1325,9 +1380,10 @@ def dashboard_events(
     authorization: str | None = Header(default=None),
 ):
 
-    require_admin(
+    require_permission(
         authorization,
         organisation_id,
+        "dashboard.view",
     )
 
     with get_connection() as connection:
@@ -1349,13 +1405,7 @@ def demo_scenario(
     authorization: str | None = Header(default=None),
 ):
 
-    user = get_current_user(authorization)
-
-    if user["role"] != "admin":
-        raise HTTPException(
-            status_code=403,
-            detail="Administrator access required",
-        )
+    user = require_permission(authorization, None, "demo.run")
 
     try:
         with get_connection() as connection:
@@ -1384,14 +1434,23 @@ def hospital_records(
     """Return only records belonging to the authenticated user's organisation."""
     user = get_current_user(authorization)
     role = user["role"]
-    if role not in {"admin", "doctor", "nurse"}:
+    with get_connection() as permission_connection:
+        permissions = get_user_permissions(
+            permission_connection,
+            user["organisation_id"],
+            user["user_id"],
+        )
+    can_view_all_patients = "patients.view_all" in permissions
+    can_view_all_record_types = "records.view_all_types" in permissions
+    can_view_nursing_types = "records.view_nursing_types" in permissions
+    if not can_view_all_patients and "patients.view_assigned" not in permissions:
         raise HTTPException(status_code=403, detail="Hospital record access is not permitted for this role")
 
     with get_connection() as connection:
         with connection.cursor() as cursor:
             role_filter = ""
             params: list[Any] = [user["organisation_id"]]
-            if role != "admin":
+            if not can_view_all_patients:
                 role_filter = """
                     AND EXISTS (
                         SELECT 1 FROM patient_assignments pa
@@ -1429,7 +1488,9 @@ def hospital_records(
                 "records": [],
             }
         if row[6] is not None:
-            if role == "nurse" and row[7] not in {"nursing_observation", "care_instruction", "treatment"}:
+            if not can_view_all_record_types and not (
+                can_view_nursing_types and row[7] in NURSING_RECORD_TYPES
+            ):
                 continue
             patients[patient_id]["records"].append({
                 "record_id": str(row[6]),
@@ -1455,7 +1516,7 @@ def create_building(
     data: BuildingCreate,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+    require_permission(authorization, organisation_id, "locations.manage")
 
     if (data.latitude is None) != (data.longitude is None):
         raise HTTPException(
@@ -1490,7 +1551,7 @@ def create_floor(
     data: FloorCreate,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+    require_permission(authorization, organisation_id, "locations.manage")
     with get_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1513,7 +1574,7 @@ def create_zone(
     data: ZoneCreate,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+    require_permission(authorization, organisation_id, "locations.manage")
     with get_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1537,7 +1598,7 @@ def get_location_hierarchy(
     organisation_id: UUID,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+    require_permission(authorization, organisation_id, "locations.view")
 
     with get_connection() as connection:
         with connection.cursor() as cursor:
@@ -1621,7 +1682,7 @@ def issue_location_qr(
     data: QRTokenCreate,
     authorization: str | None = Header(default=None),
 ):
-    admin = require_admin(authorization, organisation_id)
+    admin = require_permission(authorization, organisation_id, "locations.manage")
     with get_connection() as connection:
         return create_qr_token(connection, organisation_id, data.zone_id,
                                admin["user_id"], data.lifetime_minutes)
@@ -1644,7 +1705,7 @@ def location_history(
     limit: int = 100,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+    require_permission(authorization, organisation_id, "locations.view")
     if not 1 <= limit <= 500:
         raise HTTPException(status_code=422, detail="limit must be between 1 and 500")
     with get_connection() as connection:
@@ -1688,9 +1749,10 @@ def monitoring_events(
     offset: int = 0,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(
+    require_permission(
         authorization,
         organisation_id,
+        "monitoring.view",
     )
 
     try:
@@ -1718,9 +1780,10 @@ def monitoring_analytics(
     since_hours: int = 24,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(
+    require_permission(
         authorization,
         organisation_id,
+        "monitoring.view",
     )
 
     try:
@@ -1744,9 +1807,10 @@ def monitoring_alerts(
     since_minutes: int = 60,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(
+    require_permission(
         authorization,
         organisation_id,
+        "monitoring.view",
     )
 
     try:
@@ -1769,7 +1833,7 @@ def read_security_policy(
     organisation_id: UUID,
     authorization: str | None = Header(default=None),
 ):
-    admin = require_admin(authorization, organisation_id)
+    admin = require_permission(authorization, organisation_id, "policies.view")
 
     with get_connection() as connection:
         policy = get_organisation_policy(
@@ -1786,7 +1850,7 @@ def save_security_policy(
     data: SecurityPolicyUpdate,
     authorization: str | None = Header(default=None),
 ):
-    admin = require_admin(authorization, organisation_id)
+    admin = require_permission(authorization, organisation_id, "policies.manage")
 
     try:
         with get_connection() as connection:
@@ -1813,7 +1877,7 @@ def read_security_policy_history(
     organisation_id: UUID,
     authorization: str | None = Header(default=None),
 ):
-    require_admin(authorization, organisation_id)
+    require_permission(authorization, organisation_id, "policies.view")
 
     with get_connection() as connection:
         with connection.cursor() as cursor:
@@ -1857,7 +1921,7 @@ class UserRegistration(BaseModel):
     full_name: str = Field(min_length=2, max_length=150)
     email: str = Field(min_length=5, max_length=255)
     password: str = Field(min_length=8, max_length=128)
-    role: Literal["doctor", "nurse"]
+    role: str = Field(min_length=2, max_length=20, pattern=r"^[a-z][a-z0-9_]{1,19}$")
 
     @field_validator("email")
     @classmethod
@@ -1872,6 +1936,16 @@ class UserRegistration(BaseModel):
 def register_user(data: UserRegistration):
 
     with get_connection() as connection:
+        if not is_self_registerable_role(
+            connection,
+            data.organisation_id,
+            data.role,
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="This role cannot be requested at registration",
+            )
+
         with connection.cursor() as cursor:
 
             cursor.execute(
@@ -1934,7 +2008,7 @@ def list_pending_users(
     authorization: str | None = Header(default=None),
 ):
 
-    require_admin(authorization, organisation_id)
+    require_permission(authorization, organisation_id, "users.view_pending")
 
     with get_connection() as connection:
         with connection.cursor() as cursor:
@@ -1970,7 +2044,7 @@ def approve_registered_user(
     authorization: str | None = Header(default=None),
 ):
 
-    require_admin(authorization, organisation_id)
+    require_permission(authorization, organisation_id, "users.approve")
 
     with get_connection() as connection:
         with connection.cursor() as cursor:
@@ -1980,11 +2054,15 @@ def approve_registered_user(
                 SET is_active = TRUE
                 WHERE organisation_id = %s
                   AND id = %s
-                  AND role IN ('doctor', 'nurse')
+                  AND role IN (
+                      SELECT key FROM roles
+                      WHERE organisation_id = %s
+                        AND self_registerable = TRUE
+                  )
                   AND is_active = FALSE
                 RETURNING id
                 """,
-                (organisation_id, user_id),
+                (organisation_id, user_id, organisation_id),
             )
 
             approved = cursor.fetchone()
@@ -1999,3 +2077,235 @@ def approve_registered_user(
         "message": "User registration approved",
         "user_id": str(user_id),
     }
+
+
+# ---------------------------------
+# ORGANISATION PROFILE AND ACCESS CONTROL (RBAC)
+# ---------------------------------
+
+class RoleCreate(BaseModel):
+    key: str = Field(min_length=2, max_length=20)
+    display_name: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=300)
+    permissions: list[str] = Field(default_factory=list, max_length=60)
+    self_registerable: StrictBool = False
+
+
+class RolePermissionsUpdate(BaseModel):
+    permissions: list[str] = Field(max_length=60)
+    self_registerable: StrictBool | None = None
+
+
+class UserRoleUpdate(BaseModel):
+    role: str = Field(min_length=2, max_length=20)
+    extra_roles: list[str] = Field(default_factory=list, max_length=10)
+
+
+class BrandingUpdate(BaseModel):
+    primary_color: str | None = Field(default=None, max_length=7)
+    tagline: str | None = Field(default=None, max_length=120)
+    logo_url: str | None = Field(default=None, max_length=500)
+    default_theme: Literal["dark", "light"] | None = None
+
+    @field_validator("primary_color")
+    @classmethod
+    def validate_color(cls, value: str | None) -> str | None:
+        if value in (None, ""):
+            return value
+        import re as _re
+        if not _re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            raise ValueError("primary_color must look like #1a9e6b")
+        return value.lower()
+
+    @field_validator("logo_url")
+    @classmethod
+    def validate_logo_url(cls, value: str | None) -> str | None:
+        if value in (None, ""):
+            return value
+        if not value.startswith("https://"):
+            raise ValueError("logo_url must start with https://")
+        if any(ch in value for ch in " \t\r\n\"'<>\\"):
+            raise ValueError("logo_url contains forbidden characters")
+        return value
+
+
+@app.get("/me/permissions")
+def my_permissions(
+    authorization: str | None = Header(default=None),
+):
+    """Return the caller's identity, organisation profile and permissions.
+
+    The frontend uses this to build navigation. It is for display only:
+    every protected backend route enforces permissions itself.
+    """
+
+    user = get_current_user(authorization)
+
+    with get_connection() as connection:
+        permissions = get_user_permissions(
+            connection,
+            user["organisation_id"],
+            user["user_id"],
+        )
+        organisation = get_organisation_profile(
+            connection,
+            user["organisation_id"],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT full_name, email
+                FROM users
+                WHERE organisation_id = %s AND id = %s
+                """,
+                (user["organisation_id"], user["user_id"]),
+            )
+            person = cursor.fetchone()
+
+    return {
+        "user_id": str(user["user_id"]),
+        "full_name": person[0] if person else None,
+        "email": person[1] if person else None,
+        "role": user["role"],
+        "organisation": organisation,
+        "permissions": sorted(permissions),
+    }
+
+
+@app.get("/rbac/permissions")
+def permission_catalogue(
+    authorization: str | None = Header(default=None),
+):
+    require_permission(authorization, None, "roles.view")
+
+    with get_connection() as connection:
+        return get_permission_catalogue(connection)
+
+
+@app.get("/organisations/{organisation_id}/profile")
+def organisation_profile(
+    organisation_id: UUID,
+    authorization: str | None = Header(default=None),
+):
+    user = require_permission(authorization, organisation_id, "org.view")
+
+    with get_connection() as connection:
+        return get_organisation_profile(connection, user["organisation_id"])
+
+
+@app.put("/organisations/{organisation_id}/branding")
+def organisation_branding(
+    organisation_id: UUID,
+    data: BrandingUpdate,
+    authorization: str | None = Header(default=None),
+):
+    user = require_permission(
+        authorization, organisation_id, "org.settings.manage"
+    )
+
+    provided = data.model_fields_set - {"default_theme"}
+
+    with get_connection() as connection:
+        current = get_organisation_profile(connection, user["organisation_id"])
+        branding = dict(current["branding"])
+        for field in provided:
+            value = getattr(data, field)
+            if value in (None, ""):
+                branding.pop(field, None)
+            else:
+                branding[field] = value
+
+        return update_organisation_branding(
+            connection,
+            user["organisation_id"],
+            user["user_id"],
+            user["session_id"],
+            branding,
+            data.default_theme,
+        )
+
+
+@app.get("/organisations/{organisation_id}/roles")
+def organisation_roles(
+    organisation_id: UUID,
+    authorization: str | None = Header(default=None),
+):
+    user = require_permission(authorization, organisation_id, "roles.view")
+
+    with get_connection() as connection:
+        return list_roles(connection, user["organisation_id"])
+
+
+@app.post("/organisations/{organisation_id}/roles", status_code=201)
+def organisation_create_role(
+    organisation_id: UUID,
+    data: RoleCreate,
+    authorization: str | None = Header(default=None),
+):
+    user = require_permission(authorization, organisation_id, "roles.manage")
+
+    with get_connection() as connection:
+        return create_role(
+            connection,
+            user["organisation_id"],
+            user,
+            data.key,
+            data.display_name.strip(),
+            data.description.strip(),
+            data.permissions,
+            data.self_registerable,
+        )
+
+
+@app.put("/organisations/{organisation_id}/roles/{role_id}/permissions")
+def organisation_set_role_permissions(
+    organisation_id: UUID,
+    role_id: UUID,
+    data: RolePermissionsUpdate,
+    authorization: str | None = Header(default=None),
+):
+    user = require_permission(authorization, organisation_id, "roles.manage")
+
+    with get_connection() as connection:
+        return set_role_permissions(
+            connection,
+            user["organisation_id"],
+            role_id,
+            user,
+            data.permissions,
+            data.self_registerable,
+        )
+
+
+@app.put("/organisations/{organisation_id}/users/{user_id}/role")
+def organisation_set_user_role(
+    organisation_id: UUID,
+    user_id: UUID,
+    data: UserRoleUpdate,
+    authorization: str | None = Header(default=None),
+):
+    user = require_permission(authorization, organisation_id, "roles.manage")
+
+    with get_connection() as connection:
+        return set_user_roles(
+            connection,
+            user["organisation_id"],
+            user_id,
+            user,
+            data.role,
+            data.extra_roles,
+        )
+
+
+@app.get("/public/organisations/{organisation_id}/registration-roles")
+def registration_roles(organisation_id: UUID):
+    """Unauthenticated: roles a person may request when registering.
+
+    Returns only self-registerable (non-privileged) roles.
+    """
+
+    with get_connection() as connection:
+        return get_registration_roles(connection, organisation_id)
+
+from onboarding import router as onboarding_router
+app.include_router(onboarding_router)

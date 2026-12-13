@@ -131,19 +131,26 @@ export async function saveBrowserDeviceId(id, deviceId) {
 // Return an already-enrolled browser identity. Login must never silently
 // generate a replacement key because its public key would not match the
 // registered device record.
-export async function getBrowserIdentity(id, expectedDeviceId) {
+
+export async function getBrowserIdentity(id, expectedDeviceId = null) {
   const identity = await getIdentity(id)
 
   if (!identity?.privateKey || !identity?.publicKey || !identity?.deviceId) {
-    throw new Error('This browser has no enrolled device key. Register this browser and wait for administrator approval.')
+    throw new Error(
+      'This browser has no enrolled device key. Register this browser and wait for administrator approval.'
+    )
   }
 
-  if (identity.deviceId !== expectedDeviceId) {
-    throw new Error('The saved browser identity does not match the entered device ID. Re-enrol this browser or check the device ID.')
+  // If an expected device ID is supplied, enforce an exact match.
+  if (expectedDeviceId && identity.deviceId !== expectedDeviceId) {
+    throw new Error(
+      'The saved browser identity does not match the expected device ID. Re-enrol this browser or check the device ID.'
+    )
   }
 
   return identity
 }
+
 
 export async function signBrowserChallenge(id, expectedDeviceId, nonce) {
   if (!globalThis.crypto?.subtle) {

@@ -1,0 +1,7 @@
+# AdaptiveTrust local secrets — append these lines to the existing .gitignore
+Backend/.env
+Backend/.env.*
+!Backend/.env.example
+Backend/demo_secrets/
+*.pem
+*.key
