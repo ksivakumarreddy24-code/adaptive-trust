@@ -74,11 +74,11 @@ def add_user(
             cursor.execute(
                 """
                 INSERT INTO users (id, organisation_id, full_name, email,
-                                   password_hash, role, is_active)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                   password_hash, role, is_active, access_status)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (user_id, org["id"], f"RBAC {label}", email,
-                 PASSWORD_HASH, role, active),
+                 PASSWORD_HASH, role, active, 'approved' if active else 'pending'),
             )
             cursor.execute(
                 """

@@ -74,6 +74,8 @@ from dashboard import (
     get_dashboard_events,
 )
 
+from security_events import record_pre_auth_event, record_security_event
+
 from demo import run_demo_scenario
 
 from gateway_middleware import AdaptiveTrustMiddleware
@@ -342,6 +344,7 @@ def login(data: LoginRequest, request: Request):
         if request.client
         else "unknown"
     )
+    user_agent = request.headers.get("user-agent", "")
 
     user = None
     retry_after = 0
@@ -375,6 +378,19 @@ def login(data: LoginRequest, request: Request):
                     data.email,
                     client_ip,
                 )
+                try:
+                    record_pre_auth_event(
+                        connection,
+                        event_type="login_failed",
+                        decision="deny",
+                        risk_score=15,
+                        organisation_id=data.organisation_id,
+                        ip=client_ip,
+                        user_agent=user_agent,
+                        details={"reason": "invalid_credentials"},
+                    )
+                except Exception:  # pragma: no cover - logging must never break auth
+                    pass
 
             else:
                 clear_login_rate_limit(
@@ -390,6 +406,18 @@ def login(data: LoginRequest, request: Request):
                 )
 
                 if organisation_policy is None:
+                    try:
+                        record_security_event(
+                            connection,
+                            organisation_id=user["organisation_id"],
+                            event_type="login_failed",
+                            risk_score=20,
+                            decision="deny",
+                            user_id=user["user_id"],
+                            details={"reason": "policy_load_failed"},
+                        )
+                    except Exception:  # pragma: no cover
+                        pass
                     raise HTTPException(
                         status_code=403,
                         detail="Organisation policy could not be loaded",
@@ -420,7 +448,34 @@ def login(data: LoginRequest, request: Request):
                         ],
                     )
 
+                try:
+                    record_security_event(
+                        connection,
+                        organisation_id=user["organisation_id"],
+                        event_type="login_password_verified",
+                        risk_score=0,
+                        decision="allow",
+                        user_id=user["user_id"],
+                        details={"mfa_required": mfa_required},
+                    )
+                except Exception:  # pragma: no cover
+                    pass
+
     if retry_after > 0:
+        try:
+            with get_connection() as conn:
+                record_pre_auth_event(
+                    conn,
+                    event_type="login_rate_limited",
+                    decision="deny",
+                    risk_score=25,
+                    organisation_id=data.organisation_id,
+                    ip=client_ip,
+                    user_agent=user_agent,
+                    details={"reason": "rate_limit"},
+                )
+        except Exception:  # pragma: no cover
+            pass
         raise HTTPException(
             status_code=429,
             detail="Too many login attempts. Try again later.",
@@ -475,10 +530,36 @@ def login(data: LoginRequest, request: Request):
     )
 
     if result is None:
+        try:
+            with get_connection() as conn:
+                record_security_event(
+                    conn,
+                    organisation_id=user["organisation_id"],
+                    event_type="login_blocked_device",
+                    risk_score=30,
+                    decision="deny",
+                    user_id=user["user_id"],
+                    details={"reason": "device_not_active"},
+                )
+        except Exception:  # pragma: no cover
+            pass
         raise HTTPException(
             status_code=403,
             detail="Device is not active or user is not authorised",
         )
+
+    try:
+        with get_connection() as conn:
+            record_security_event(
+                conn,
+                organisation_id=user["organisation_id"],
+                event_type="login_success",
+                risk_score=0,
+                decision="allow",
+                user_id=user["user_id"],
+            )
+    except Exception:  # pragma: no cover
+        pass
 
     return {
         "message": "Login successful",
@@ -1071,8 +1152,25 @@ def enroll_browser_device(data: BrowserDeviceEnrollment, request: Request):
             "name": user["full_name"],
         },
     }
-@app.post("/devices/register", status_code=201)
-def device_registration(device: DeviceRegistration):
+@app.post("/devices/register", status_code=201, deprecated=True)
+def device_registration(
+    device: DeviceRegistration,
+    authorization: str | None = Header(default=None),
+):
+    """Legacy device registration endpoint.
+
+    DEPRECATED: use ``/auth/devices/register`` instead, which authenticates
+    the user by password + email OTP + optional MFA before registering a
+    browser device. This endpoint is kept only for the legacy test suite and
+    is now secured: it requires a valid session for the user named in the
+    request body and refuses to register a device for any other user.
+    """
+    user = get_current_user(authorization, require_device_proof=False)
+    if user["user_id"] != device.user_id or user["organisation_id"] != device.organisation_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only register a device for your own authenticated account",
+        )
 
     try:
         result = register_device(
@@ -1407,6 +1505,38 @@ def demo_scenario(
 ):
 
     user = require_permission(authorization, None, "demo.run")
+
+    # Verify the target session belongs to the calling user (not just the org).
+    # Without this check a user with demo.run could trigger scenarios on
+    # another user's session inside the same organisation.
+    with get_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT user_id
+                FROM sessions
+                WHERE organisation_id = %s AND id = %s
+                """,
+                (user["organisation_id"], session_id),
+            )
+            row = cursor.fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Session not found in your organisation")
+        if row[0] != user["user_id"]:
+            try:
+                record_security_event(
+                    connection,
+                    organisation_id=user["organisation_id"],
+                    event_type="demo_cross_user_attempt",
+                    risk_score=40,
+                    decision="deny",
+                    user_id=user["user_id"],
+                    session_id=session_id,
+                    details={"reason": "session_belongs_to_another_user"},
+                )
+            except Exception:  # pragma: no cover
+                pass
+            raise HTTPException(status_code=403, detail="You can only run demo scenarios on your own sessions")
 
     try:
         with get_connection() as connection:
@@ -1935,14 +2065,28 @@ class UserRegistration(BaseModel):
 
 
 @app.post("/auth/register", status_code=201)
-def register_user(data: UserRegistration):
-
+def register_user(data: UserRegistration, request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    user_agent = request.headers.get("user-agent", "")
     with get_connection() as connection:
         if not is_self_registerable_role(
             connection,
             data.organisation_id,
             data.role,
         ):
+            try:
+                record_pre_auth_event(
+                    connection,
+                    event_type="registration_blocked_role",
+                    decision="deny",
+                    risk_score=20,
+                    organisation_id=data.organisation_id,
+                    ip=client_ip,
+                    user_agent=user_agent,
+                    details={"role": data.role},
+                )
+            except Exception:  # pragma: no cover
+                pass
             raise HTTPException(
                 status_code=400,
                 detail="This role cannot be requested at registration",
@@ -1961,6 +2105,19 @@ def register_user(data: UserRegistration):
             )
 
             if cursor.fetchone():
+                try:
+                    record_pre_auth_event(
+                        connection,
+                        event_type="registration_duplicate_email",
+                        decision="deny",
+                        risk_score=10,
+                        organisation_id=data.organisation_id,
+                        ip=client_ip,
+                        user_agent=user_agent,
+                        details={"email": data.email},
+                    )
+                except Exception:  # pragma: no cover
+                    pass
                 raise HTTPException(
                     status_code=409,
                     detail="An account with this email already exists",
@@ -1992,6 +2149,18 @@ def register_user(data: UserRegistration):
             )
 
             user = cursor.fetchone()
+            try:
+                record_security_event(
+                    connection,
+                    organisation_id=data.organisation_id,
+                    event_type="user_registered_pending",
+                    risk_score=0,
+                    decision="allow",
+                    user_id=user[0],
+                    details={"role": data.role, "email": data.email},
+                )
+            except Exception:  # pragma: no cover
+                pass
 
     return {
         "message": "Registration submitted. Waiting for administrator approval.",
@@ -2343,7 +2512,117 @@ def registration_roles(organisation_id: UUID):
     with get_connection() as connection:
         return get_registration_roles(connection, organisation_id)
 
+
+# ---------------------------------
+# ML MODEL HEALTH (Platform Super Admin)
+# ---------------------------------
+
+@app.get("/platform/ml/health")
+def platform_ml_health(authorization: str | None = Header(default=None)):
+    """Health and metadata for the deployed anomaly-detection model.
+
+    Returns:
+    * whether the artifact is present and valid
+    * model_version, sample_count, trained_at, distance_threshold, feature_names
+    * the most recent ml_model_runs audit row (if the table exists)
+    * recent inference behaviour from security_events (last 24h decision counts
+      for events where ml_assessment was non-null) — used as a basic
+      drift/false-positive signal.
+    """
+    # Authenticate via the platform-admin pathway (separate from tenant auth).
+    from onboarding import _platform_admin
+    from fastapi import Request
+    # _platform_admin requires (authorization, request) in newer signature,
+    # but here we only need the token check, so call without request logging.
+    try:
+        admin = _platform_admin(authorization, None)
+    except TypeError:
+        admin = _platform_admin(authorization)
+
+    from pathlib import Path
+    from ml.model_registry import DEFAULT_MODEL_PATH, load_model, ModelArtifactError
+    artifact_path: Path = DEFAULT_MODEL_PATH
+    health: dict[str, Any] = {
+        "artifact_path": str(artifact_path),
+        "artifact_exists": artifact_path.exists(),
+        "artifact_size_bytes": artifact_path.stat().st_size if artifact_path.exists() else 0,
+        "validated": False,
+        "model_version": None,
+        "sample_count": None,
+        "trained_at": None,
+        "distance_threshold": None,
+        "feature_names": [],
+        "error": None,
+        "audited_by_admin": admin["email"],
+    }
+    if artifact_path.exists():
+        try:
+            model = load_model(artifact_path)
+            health.update({
+                "validated": True,
+                "model_version": model["model_version"],
+                "sample_count": model["sample_count"],
+                "trained_at": model["trained_at"],
+                "distance_threshold": model["distance_threshold"],
+                "feature_names": list(model["feature_names"]),
+            })
+        except (ModelArtifactError, Exception) as exc:
+            health["error"] = f"{type(exc).__name__}: {exc}"
+
+    # Best-effort: pull the latest ml_model_runs audit row.
+    try:
+        with get_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT model_version, algorithm, dataset_version, sample_count,
+                       distance_threshold, evaluation, trained_by, trained_at, notes
+                FROM ml_model_runs
+                ORDER BY trained_at DESC
+                LIMIT 1
+                """
+            )
+            row = cur.fetchone()
+            if row:
+                health["latest_audit_run"] = {
+                    "model_version": row[0],
+                    "algorithm": row[1],
+                    "dataset_version": row[2],
+                    "sample_count": row[3],
+                    "distance_threshold": float(row[4]) if row[4] is not None else None,
+                    "evaluation": row[5],
+                    "trained_by": row[6],
+                    "trained_at": row[7].isoformat() if row[7] else None,
+                    "notes": row[8],
+                }
+            else:
+                health["latest_audit_run"] = None
+
+            # Basic drift signal: count gateway events in the last 24h whose
+            # details include an ml_assessment block.
+            cur.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    COUNT(*) FILTER (WHERE (details->'ml_assessment') IS NOT NULL
+                                       AND (details->'ml_assessment'->>'is_anomaly')::boolean = TRUE) AS ml_anomalies,
+                    COUNT(*) FILTER (WHERE decision = 'deny') AS denies,
+                    COUNT(*) FILTER (WHERE decision = 'restrict') AS restricts
+                FROM security_events
+                WHERE created_at > CURRENT_TIMESTAMP - INTERVAL '24 hours'
+                """
+            )
+            drift_row = cur.fetchone()
+            health["recent_24h"] = {
+                "total_events": drift_row[0] if drift_row else 0,
+                "ml_flagged_anomalies": drift_row[1] if drift_row else 0,
+                "deny_decisions": drift_row[2] if drift_row else 0,
+                "restrict_decisions": drift_row[3] if drift_row else 0,
+            }
+    except Exception as exc:
+        health["audit_db_error"] = f"{type(exc).__name__}: {exc}"
+
+    return health
+
+
 from onboarding import router as onboarding_router
-from password_reset import router as password_reset_router
 app.include_router(onboarding_router)
-app.include_router(password_reset_router)

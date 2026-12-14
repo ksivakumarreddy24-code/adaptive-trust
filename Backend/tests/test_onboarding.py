@@ -61,7 +61,7 @@ def _wipe_platform_admin_tables() -> None:
             assert current_database == "adaptivetrust_test"
             cur.execute("DELETE FROM platform_admin_security_events")
             cur.execute("DELETE FROM platform_admin_sessions")
-            cur.execute("DELETE FROM platform_admins")
+            cur.execute("TRUNCATE TABLE platform_admins RESTART IDENTITY CASCADE")
 
 
 @pytest.fixture(scope="session", autouse=True)

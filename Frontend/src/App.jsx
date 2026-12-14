@@ -1,14 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
-import { useAdaptiveTheme } from './hooks/useAdaptiveTheme'
-import ThemeToggle from './components/ThemeToggle'
 import GlobalLocationMap from './components/GlobalLocationMap'
 import LocationManagement from './components/LocationManagement'
 import SecurityIntelligence from './components/SecurityIntelligence'
 import PolicySettings from './components/PolicySettings'
 import SystemSimulator from './components/SystemSimulator'
-import RoleManagement from './components/RoleManagement'
-import OrganisationSettings from './components/OrganisationSettings'
 import {
   getOrCreateBrowserIdentity,
   getBrowserIdentity,
@@ -93,7 +89,6 @@ function MetricCard({ icon, label, value, note, tone = 'green' }) {
 }
   // Keep the list of new user requests so an organisation admin can review them.
 function App() {
-const [theme, toggleTheme] = useAdaptiveTheme()
 const [deviceName, setDeviceName] = useState('My Browser')
 const [enrollMfaCode, setEnrollMfaCode] = useState('')
 const [enrollEmailOtp, setEnrollEmailOtp] = useState('')
@@ -122,6 +117,11 @@ useEffect(() => {
 
   localStorage.setItem("adaptivetrust.organisation_name", organisationName)
 }, [organisationId, organisationName])
+const [theme, setTheme] = useState(() => localStorage.getItem('at.theme') || 'light')
+useEffect(() => {
+  document.documentElement.setAttribute('data-theme', theme)
+  localStorage.setItem('at.theme', theme)
+}, [theme])
 const [organisationCode, setOrganisationCode] = useState("")
 
 
@@ -699,7 +699,7 @@ async function handleApproveUser(id) {
       <main className="clinical-shell">
         <header className="clinical-topbar">
           <div className="login-brand"><span className="brand-mark"><span /></span><span>ADAPTIVE<span className="brand-light">TRUST</span></span></div>
-          <div className="clinical-user"><ThemeToggle theme={theme} onToggle={toggleTheme} /><span>{user.name || user.email}</span><b>{user.role.toUpperCase()}</b><button onClick={handleLogout}>Sign out</button></div>
+          <div className="clinical-user"><span>{user.name || user.email}</span><b>{user.role.toUpperCase()}</b><button onClick={handleLogout}>Sign out</button></div>
         </header>
         <section className="clinical-content">
           <div className="clinical-heading"><div><span className="eyebrow"><span className="live-dot" /> PROTECTED HOSPITAL WORKSPACE</span><h1>Welcome, {user.name || user.role}</h1><p>Patient access is protected by AdaptiveTrust continuous session checks.</p></div><button className="refresh-button" onClick={refreshDashboard} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh records'}</button></div>
@@ -723,7 +723,6 @@ async function handleApproveUser(id) {
   if (!user) {
     return (
       <main className="login-screen">
-        <ThemeToggle theme={theme} onToggle={toggleTheme} />
         <div className="login-orb orb-one" />
         <div className="login-orb orb-two" />
         <div className="login-grid" />
@@ -802,7 +801,6 @@ async function handleApproveUser(id) {
               <button className="login-submit" type="submit" disabled={loading}>
                 {loading ? 'AUTHENTICATING…' : 'SECURE SIGN IN'} <span>↗</span>
               </button>
-              <a className="text-button" href={`/reset-password?type=tenant&org=${encodeURIComponent(organisationCode)}&email=${encodeURIComponent(email)}`}>Forgot password?</a>
             </form>}
 
                           {!pendingMfa && authMode === 'register' && (
@@ -1156,8 +1154,6 @@ async function handleApproveUser(id) {
           >
             <span>⚙</span> Security policies
           </button>
-          <button className={activeSection === 'roles' ? 'nav-item selected' : 'nav-item'} onClick={() => navigate('roles')}><span>♧</span> Role management</button>
-          <button className={activeSection === 'org-settings' ? 'nav-item selected' : 'nav-item'} onClick={() => navigate('org-settings')}><span>⚙</span> Organisation settings</button>
           <button
             className={activeSection === 'simulator' ? 'nav-item selected' : 'nav-item'}
             onClick={() => navigate('simulator')}
@@ -1191,8 +1187,8 @@ async function handleApproveUser(id) {
           </div>
           <div className="topbar-actions">
             <div className="gateway-pill"><span className={health === 'Online' ? 'status-dot' : 'status-dot status-off'} /> GATEWAY {health.toUpperCase()}</div>
-            <ThemeToggle theme={theme} onToggle={toggleTheme} />
             <button className="icon-action" onClick={refreshDashboard} disabled={loading} title="Refresh dashboard">⟳</button>
+            <button className="theme-toggle" onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')} title="Toggle light/dark theme" aria-label="Toggle color theme">{theme === 'dark' ? 'Light' : 'Dark'} mode</button>
             <div className="topbar-profile"><div className="avatar">{(user.full_name || user.name || user.email || 'A').charAt(0).toUpperCase()}</div><div><strong>{user.full_name || user.name || 'Admin'}</strong><span>Administrator</span></div></div>
             <button className="signout-button" onClick={handleLogout}>Sign out</button>
           </div>
@@ -1376,7 +1372,6 @@ async function handleApproveUser(id) {
 
           <section id="global-map">
             <GlobalLocationMap
-              theme={theme}
               organisationId={organisationId}
               token={token}
             />
@@ -1396,8 +1391,6 @@ async function handleApproveUser(id) {
             />
           </section>
 
-          <section id="roles"><RoleManagement organisationId={organisationId} token={token} /></section>
-          <section id="org-settings"><OrganisationSettings organisationId={organisationId} token={token} /></section>
           <section id="simulator">
             <SystemSimulator organisationId={organisationId} token={token} />
           </section>

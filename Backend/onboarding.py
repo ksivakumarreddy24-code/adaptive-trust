@@ -19,7 +19,11 @@ from pydantic import BaseModel, Field, field_validator
 from argon2.exceptions import InvalidHashError, VerificationError
 from auth import password_hasher
 from database import get_connection, hash_token
-from rate_limiter import check_public_rate_limit, record_public_rate_limit_attempt, clear_public_rate_limit
+from security_events import (
+    record_pre_auth_event,
+    record_platform_event,
+    record_security_event,
+)
 
 router = APIRouter(tags=["organisation onboarding"])
 
@@ -132,8 +136,28 @@ class InvitationAcceptance(BaseModel):
     device_name: str = Field(default="First admin browser", min_length=2, max_length=120)
 
 
-def _platform_admin(authorization: str | None) -> dict[str, Any]:
+def _platform_admin(authorization: str | None, request: Request | None = None) -> dict[str, Any]:
+    """Resolve the current Platform Super Admin or raise 401.
+
+    On a missing/invalid token a ``platform_login_failed`` pre-auth event is
+    recorded (best-effort, never raises out) so brute-force attempts against
+    platform endpoints are visible in the audit trail.
+    """
     if not authorization or not authorization.startswith("Bearer "):
+        if request is not None:
+            try:
+                with get_connection() as conn:
+                    record_pre_auth_event(
+                        conn,
+                        event_type="platform_endpoint_unauthenticated",
+                        decision="deny",
+                        risk_score=10,
+                        ip=get_client_ip(request),
+                        user_agent=request.headers.get("user-agent", ""),
+                        details={"path": request.url.path},
+                    )
+            except Exception:  # pragma: no cover - logging must never break auth
+                pass
         raise HTTPException(status_code=401, detail="Platform session required")
     raw = authorization[7:].strip()
     if not raw:
@@ -149,16 +173,22 @@ def _platform_admin(authorization: str | None) -> dict[str, Any]:
         )
         row = cur.fetchone()
     if row is None:
+        if request is not None:
+            try:
+                with get_connection() as conn:
+                    record_pre_auth_event(
+                        conn,
+                        event_type="platform_session_invalid",
+                        decision="deny",
+                        risk_score=20,
+                        ip=get_client_ip(request),
+                        user_agent=request.headers.get("user-agent", ""),
+                        details={"path": request.url.path},
+                    )
+            except Exception:  # pragma: no cover
+                pass
         raise HTTPException(status_code=401, detail="Invalid or expired platform session")
     return {"id": row[0], "email": row[1], "full_name": row[2]}
-
-
-@router.get("/platform/status")
-def platform_status() -> dict[str, bool]:
-    with get_connection() as conn, conn.cursor() as cur:
-        cur.execute("SELECT EXISTS(SELECT 1 FROM platform_admins)")
-        initialized = bool(cur.fetchone()[0])
-    return {"initialized": initialized}
 
 
 @router.post("/platform/bootstrap", status_code=201)
@@ -183,46 +213,63 @@ def bootstrap_platform_admin(data: PlatformBootstrap) -> dict[str, str]:
 
 @router.post("/platform/login")
 def platform_login(data: PlatformLogin, request: Request) -> dict[str, Any]:
-    client_ip = get_client_ip(request) or "unknown"
-    limit_key = f"platform-login-account:{client_ip}:{data.email.strip().lower()}"
-    ip_limit_key = f"platform-login-ip:{client_ip}"
-    failed = False
-    with get_connection() as conn:
-        wait = max(check_public_rate_limit(conn, limit_key, 5, 900), check_public_rate_limit(conn, ip_limit_key, 15, 900))
-        if wait:
-            raise HTTPException(status_code=429, detail=f"Too many login attempts. Try again in {wait} seconds.", headers={"Retry-After": str(wait)})
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, email, full_name, password_hash FROM platform_admins WHERE lower(email)=lower(%s) AND is_active=TRUE",
-                (data.email.strip().lower(),),
+    client_ip = get_client_ip(request)
+    user_agent = request.headers.get("user-agent", "")
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, email, full_name, password_hash FROM platform_admins WHERE lower(email)=lower(%s) AND is_active=TRUE",
+            (data.email.strip().lower(),),
+        )
+        row = cur.fetchone()
+        # Always log platform login attempts (success or failure) for audit.
+        outcome = "failure"
+        admin_id = None
+        if row is not None:
+            admin_id = row[0]
+            try:
+                valid = password_hasher.verify(row[3], data.password)
+            except (VerificationError, InvalidHashError, TypeError):
+                valid = False
+        else:
+            valid = False
+        if not valid:
+            try:
+                record_platform_event(
+                    conn,
+                    event_type="platform_login",
+                    outcome="failure",
+                    platform_admin_id=admin_id,
+                    ip=client_ip,
+                    user_agent=user_agent,
+                    details={"email_attempted": data.email.strip().lower()},
+                )
+            except Exception:  # pragma: no cover
+                pass
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+        token = secrets.token_urlsafe(48)
+        cur.execute(
+            """INSERT INTO platform_admin_sessions
+               (platform_admin_id, token_hash, expires_at, last_ip, last_user_agent)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (row[0], hash_token(token), datetime.now(timezone.utc) + timedelta(hours=8),
+             client_ip, 
+             user_agent[:1000]),
+        )
+        cur.execute("UPDATE platform_admins SET last_login_at=CURRENT_TIMESTAMP WHERE id=%s", (row[0],))
+        try:
+            record_platform_event(
+                conn,
+                event_type="platform_login",
+                outcome="success",
+                platform_admin_id=row[0],
+                ip=client_ip,
+                user_agent=user_agent,
+                details={},
             )
-            row = cur.fetchone()
-            if row is None:
-                failed = True
-            else:
-                try:
-                    valid = password_hasher.verify(row[3], data.password)
-                except (VerificationError, InvalidHashError, TypeError):
-                    valid = False
-                if not valid:
-                    failed = True
-                else:
-                    token = secrets.token_urlsafe(48)
-                    cur.execute(
-                        """INSERT INTO platform_admin_sessions
-                           (platform_admin_id, token_hash, expires_at, last_ip, last_user_agent)
-                           VALUES (%s, %s, %s, %s, %s)""",
-                        (row[0], hash_token(token), datetime.now(timezone.utc) + timedelta(hours=8),
-                         client_ip, request.headers.get("user-agent", "")[:1000]),
-                    )
-                    cur.execute("UPDATE platform_admins SET last_login_at=CURRENT_TIMESTAMP WHERE id=%s", (row[0],))
-                    clear_public_rate_limit(conn, limit_key)
-                    return {"access_token": token, "token_type": "bearer", "expires_in": 28800,
-                            "admin": {"id": str(row[0]), "email": row[1], "full_name": row[2]}}
-    with get_connection() as limit_conn:
-        record_public_rate_limit_attempt(limit_conn, limit_key, 900)
-        record_public_rate_limit_attempt(limit_conn, ip_limit_key, 900)
-    raise HTTPException(status_code=401, detail="Invalid email or password")
+        except Exception:  # pragma: no cover
+            pass
+    return {"access_token": token, "token_type": "bearer", "expires_in": 28800,
+            "admin": {"id": str(row[0]), "email": row[1], "full_name": row[2]}}
 
 
 @router.post("/platform/logout")
@@ -237,43 +284,63 @@ def platform_logout(authorization: str | None = Header(default=None)) -> dict[st
 
 @router.post("/organisations/apply", status_code=201)
 def submit_application(data: OrganisationApplication, request: Request) -> dict[str, str]:
-    client_ip = get_client_ip(request) or "unknown"
-    limit_key = f"organisation-apply-email:{client_ip}:{data.official_email}"
-    ip_limit_key = f"organisation-apply-ip:{client_ip}"
-    duplicate = False
-    app_id = None
+    client_ip = get_client_ip(request)
+    user_agent = request.headers.get("user-agent", "")
     with get_connection() as conn, conn.cursor() as cur:
-        wait = max(check_public_rate_limit(conn, limit_key, 3, 3600), check_public_rate_limit(conn, ip_limit_key, 10, 3600))
-        if wait:
-            raise HTTPException(status_code=429, detail=f"Too many applications. Try again in {wait} seconds.", headers={"Retry-After": str(wait)})
-        record_public_rate_limit_attempt(conn, limit_key, 3600)
-        record_public_rate_limit_attempt(conn, ip_limit_key, 3600)
         cur.execute(
             """SELECT id FROM organisation_applications
                WHERE status='pending' AND lower(official_email)=lower(%s)
                LIMIT 1""", (data.official_email,)
         )
-        duplicate = cur.fetchone() is not None
-        if not duplicate:
-            cur.execute(
-                """INSERT INTO organisation_applications
-                   (organisation_name, organisation_type, official_email, domain, contact_name,
-                    contact_phone, address, city, country, website, first_admin_name, first_admin_email)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                (data.organisation_name.strip(), data.organisation_type, data.official_email, data.domain,
-                 data.contact_name.strip(), data.contact_phone, data.address, data.city,
-                 data.country, data.website, data.first_admin_name.strip(), data.first_admin_email),
+        if cur.fetchone():
+            try:
+                record_pre_auth_event(
+                    conn,
+                    event_type="organisation_application_duplicate",
+                    decision="deny",
+                    risk_score=10,
+                    ip=client_ip,
+                    user_agent=user_agent,
+                    details={"official_email": data.official_email, "domain": data.domain},
+                )
+            except Exception:  # pragma: no cover
+                pass
+            raise HTTPException(status_code=409, detail="A pending application already exists for this official email")
+        cur.execute(
+            """INSERT INTO organisation_applications
+               (organisation_name, organisation_type, official_email, domain, contact_name,
+                contact_phone, address, city, country, website, first_admin_name, first_admin_email)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (data.organisation_name.strip(), data.organisation_type, data.official_email, data.domain,
+             data.contact_name.strip(), data.contact_phone, data.address, data.city,
+             data.country, data.website, data.first_admin_name.strip(), data.first_admin_email),
+        )
+        app_id = cur.fetchone()[0]
+        try:
+            record_pre_auth_event(
+                conn,
+                event_type="organisation_application_submitted",
+                decision="allow",
+                risk_score=0,
+                ip=client_ip,
+                user_agent=user_agent,
+                details={
+                    "application_id": str(app_id),
+                    "organisation_name": data.organisation_name,
+                    "organisation_type": data.organisation_type,
+                    "domain": data.domain,
+                },
             )
-            app_id = cur.fetchone()[0]
-    if duplicate:
-        raise HTTPException(status_code=409, detail="A pending application already exists for this official email")
+        except Exception:  # pragma: no cover
+            pass
     return {"message": "Application submitted for review", "application_id": str(app_id), "status": "pending"}
 
 
 @router.get("/platform/applications")
-def list_applications(status: Literal["pending", "approved", "rejected"] = "pending",
+def list_applications(request: Request,
+                      status: Literal["pending", "approved", "rejected"] = "pending",
                       authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    _platform_admin(authorization)
+    _platform_admin(authorization, request)
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """SELECT id, organisation_name, organisation_type, official_email,
@@ -293,7 +360,7 @@ def list_applications(status: Literal["pending", "approved", "rejected"] = "pend
 # Approve the application, create the organisation and invite its first administrator.
 def approve_application(application_id: UUID, request: Request,
                         authorization: str | None = Header(default=None)) -> dict[str, str]:
-    admin = _platform_admin(authorization)
+    admin = _platform_admin(authorization, request)
     token = secrets.token_urlsafe(48)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     expires = datetime.now(timezone.utc) + timedelta(days=3)
@@ -328,18 +395,46 @@ def approve_application(application_id: UUID, request: Request,
         try:
             _send_invitation_email(app[3], app[2], app[0], invitation_url)
         except (RuntimeError, smtplib.SMTPException, OSError) as exc:
+            try:
+                record_platform_event(
+                    conn,
+                    event_type="organisation_application_approved",
+                    outcome="error",
+                    platform_admin_id=admin["id"],
+                    organisation_id=org_id,
+                    application_id=application_id,
+                    ip=get_client_ip(request),
+                    user_agent=request.headers.get("user-agent", ""),
+                    details={"error": "invitation_email_failed"},
+                )
+            except Exception:  # pragma: no cover
+                pass
             # The surrounding transaction rolls back the organisation, invitation,
             # and application approval when delivery cannot be confirmed.
             raise HTTPException(status_code=503, detail="Invitation email delivery failed. Check SMTP configuration and try again.") from exc
+        try:
+            record_platform_event(
+                conn,
+                event_type="organisation_application_approved",
+                outcome="success",
+                platform_admin_id=admin["id"],
+                organisation_id=org_id,
+                application_id=application_id,
+                ip=get_client_ip(request),
+                user_agent=request.headers.get("user-agent", ""),
+                details={"organisation_code": org_code},
+            )
+        except Exception:  # pragma: no cover
+            pass
     return {"message": "Organisation approved and first-admin invitation emailed",
             "organisation_id": str(org_id), "organisation_code": org_code,
             "invitation_expires_at": expires.isoformat()}
 
 
 @router.post("/platform/applications/{application_id}/reject")
-def reject_application(application_id: UUID, data: ReviewDecision,
+def reject_application(application_id: UUID, data: ReviewDecision, request: Request,
                        authorization: str | None = Header(default=None)) -> dict[str, str]:
-    admin = _platform_admin(authorization)
+    admin = _platform_admin(authorization, request)
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             """UPDATE organisation_applications SET status='rejected', reviewed_by=%s,
@@ -349,12 +444,27 @@ def reject_application(application_id: UUID, data: ReviewDecision,
         )
         if cur.fetchone() is None:
             raise HTTPException(status_code=404, detail="Pending application not found")
+        try:
+            record_platform_event(
+                conn,
+                event_type="organisation_application_rejected",
+                outcome="success",
+                platform_admin_id=admin["id"],
+                application_id=application_id,
+                ip=get_client_ip(request),
+                user_agent=request.headers.get("user-agent", ""),
+                details={"notes": (data.notes or "")[:500]},
+            )
+        except Exception:  # pragma: no cover
+            pass
     return {"message": "Application rejected"}
 
 
 @router.post("/organisations/invitations/accept", status_code=201)
 # Accept a valid invitation once, then create the first organisation administrator and browser.
-def accept_invitation(data: InvitationAcceptance) -> dict[str, Any]:
+def accept_invitation(data: InvitationAcceptance, request: Request) -> dict[str, Any]:
+    client_ip = get_client_ip(request)
+    user_agent = request.headers.get("user-agent", "")
     digest = hashlib.sha256(data.token.encode()).hexdigest()
     # Verify Ed25519 public key shape before accepting the invitation.
     import base64
@@ -373,6 +483,18 @@ def accept_invitation(data: InvitationAcceptance) -> dict[str, Any]:
         )
         invitation = cur.fetchone()
         if invitation is None:
+            try:
+                record_pre_auth_event(
+                    conn,
+                    event_type="invitation_accept_invalid",
+                    decision="deny",
+                    risk_score=25,
+                    ip=client_ip,
+                    user_agent=user_agent,
+                    details={"reason": "invalid_or_expired_invitation"},
+                )
+            except Exception:  # pragma: no cover
+                pass
             raise HTTPException(status_code=400, detail="Invitation is invalid, expired or already used")
         invitation_id, org_id, email, full_name, org_code = invitation
         password_hash = password_hasher.hash(data.password)
@@ -407,6 +529,19 @@ def accept_invitation(data: InvitationAcceptance) -> dict[str, Any]:
         )
         device_id = cur.fetchone()[0]
         cur.execute("UPDATE organisation_invitations SET accepted_at=CURRENT_TIMESTAMP WHERE id=%s", (invitation_id,))
+        try:
+            record_security_event(
+                conn,
+                organisation_id=org_id,
+                event_type="first_admin_activated",
+                risk_score=0,
+                decision="allow",
+                user_id=user_id,
+                device_id=device_id,
+                details={"invitation_id": str(invitation_id), "email": email},
+            )
+        except Exception:  # pragma: no cover
+            pass
     return {"message": "First administrator account activated", "organisation_code": org_code,
             "organisation_id": str(org_id), "user_id": str(user_id), "user_email": email, "device_id": str(device_id),
             "next_step": "Sign in using the invited email and enroll MFA if required by organisation policy."}
@@ -415,10 +550,11 @@ def accept_invitation(data: InvitationAcceptance) -> dict[str, Any]:
 # Only a Platform Super Admin can suspend or reactivate an organisation.
 def set_organisation_status(
     organisation_id: UUID,
+    request: Request,
     active: bool,
     authorization: str | None = Header(default=None),
 ) -> dict[str, str]:
-    _platform_admin(authorization)
+    admin = _platform_admin(authorization, request)
     with get_connection() as conn, conn.cursor() as cur:
         cur.execute(
             "UPDATE organisations SET is_active=%s WHERE id=%s RETURNING id",
@@ -426,6 +562,19 @@ def set_organisation_status(
         )
         if cur.fetchone() is None:
             raise HTTPException(status_code=404, detail="Organisation not found")
+        try:
+            record_platform_event(
+                conn,
+                event_type="organisation_" + ("reactivated" if active else "suspended"),
+                outcome="success",
+                platform_admin_id=admin["id"],
+                organisation_id=organisation_id,
+                ip=get_client_ip(request),
+                user_agent=request.headers.get("user-agent", ""),
+                details={},
+            )
+        except Exception:  # pragma: no cover
+            pass
     return {"message": "Organisation reactivated" if active else "Organisation suspended"}
 
 

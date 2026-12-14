@@ -1,31 +1,75 @@
-annotated-doc==0.0.5
-annotated-types==0.8.0
-anyio==4.16.0
-argon2-cffi==25.1.0
-argon2-cffi-bindings==26.2.0
-certifi==2026.11.20
-cffi==2.1.1
-click==8.5.0
-colorama==0.4.6
-dnspython==2.9.2
-email-validator==2.4.0
-fastapi==0.162.0
-h11==0.16.0
-httpcore==1.0.9
-idna==3.20
-iniconfig==2.3.1
-opentelemetry-api==1.45.2
-packaging==26.3
-pillow==12.3.0
-pluggy==1.6.0
-pycparser==3.12
-pydantic==2.14.2
-pydantic_core==2.50.2
-Pygments==2.21.0
-PyJWT==2.15.1
-pytest==9.1.1
-SQLAlchemy==2.1.8
+# AdaptiveTrust backend dependencies — single canonical requirements file.
+#
+# This file merges the previously split (and inconsistent) root and
+# Backend/requirements.txt files into one. Install with:
+#     pip install -r requirements.txt
+# from either the repository root or the Backend directory.
+#
+# Python 3.10+ is required (the codebase uses PEP 604 unions and `from __future__
+# import annotations`).
+
+# --- Web framework ----------------------------------------------------------
+fastapi==0.165.1
 starlette==1.10.0
+uvicorn==0.55.0
+httptools==0.9.0          # uvicorn speedup (optional but pinned for reproducibility)
+websockets==17.4          # uvicorn speedup
+watchfiles==1.3.0         # uvicorn --reload speedup
+
+# --- Validation / serialisation ---------------------------------------------
+pydantic==2.14.4
+pydantic_core==2.50.5
+email-validator==2.4.0    # Pydantic EmailStr validation
+PyYAML==6.0.4
 typing-inspection==0.4.5
 typing_extensions==4.16.0
-uvicorn==0.54.0
+annotated-doc==0.0.7
+annotated-types==0.8.0
+
+# --- Database ---------------------------------------------------------------
+psycopg==3.3.9            # PostgreSQL driver (sync API used throughout the backend)
+psycopg-binary==3.3.9     # Pre-built binary wheel so a local libpq is NOT required
+SQLAlchemy==2.1.8         # Imported by some helper scripts; not used by the gateway
+
+# --- Auth / crypto ----------------------------------------------------------
+argon2-cffi==25.1.0       # Argon2id password hashing (auth.py)
+argon2-cffi-bindings==26.2.0
+cryptography==51.0.1      # Fernet encryption for MFA TOTP secrets at rest (mfa/crypto.py)
+cffi==2.1.1
+pycparser==3.12
+PyJWT==2.15.1             # Used by helper scripts
+
+# --- Environment / config ---------------------------------------------------
+python-dotenv==1.2.4      # Loads Backend/.env
+tzdata==2026.6            # Windows tz database
+
+# --- GeoIP (location/) ------------------------------------------------------
+geoip2==5.4.0
+maxminddb==3.3.0
+
+# --- Observability ----------------------------------------------------------
+opentelemetry-api==1.45.3
+
+# --- Testing ----------------------------------------------------------------
+pytest==9.1.1
+iniconfig==2.3.1
+pluggy==1.6.0
+packaging==26.3
+
+# --- Misc -------------------------------------------------------------------
+click==8.5.1
+colorama==0.4.6           # Windows console colours
+certifi==2026.11.20
+h11==0.16.0
+httpcore==1.0.9
+idna==3.21
+pillow==12.3.0
+Pygments==2.21.0
+dnspython==2.9.2
+
+# --- Optional ML benchmarking (NOT required by the gateway) -----------------
+# scikit-learn is used ONLY by ml/isolation_forest_evaluator.py for offline
+# benchmarking against the deployed MAD detector. The production gateway does
+# not import sklearn. Uncomment to enable the Isolation Forest comparison:
+# scikit-learn==1.5.2
+# numpy==2.1.3

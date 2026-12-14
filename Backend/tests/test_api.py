@@ -382,8 +382,9 @@ def test_login_rejects_missing_fields(client: TestClient) -> None:
 
 
 def test_device_registration_creates_pending_device(
-    client: TestClient, test_data: dict[str, Any]
+    client: TestClient, test_data: dict[str, Any], login
 ) -> None:
+    admin = login("admin")
     keys = generate_device_keys()
     response = client.post(
         "/devices/register",
@@ -394,6 +395,7 @@ def test_device_registration_creates_pending_device(
             "device_type": "browser",
             "public_key": keys["public_key"],
         },
+        headers=admin["headers"],
     )
     assert response.status_code == 201
     assert response.json()["status"] == "pending"
@@ -401,8 +403,9 @@ def test_device_registration_creates_pending_device(
 
 
 def test_device_registration_rejects_invalid_public_key(
-    client: TestClient, test_data: dict[str, Any]
+    client: TestClient, test_data: dict[str, Any], login
 ) -> None:
+    admin = login("admin")
     response = client.post(
         "/devices/register",
         json={
@@ -412,13 +415,15 @@ def test_device_registration_rejects_invalid_public_key(
             "device_type": "browser",
             "public_key": "not-a-valid-public-key",
         },
+        headers=admin["headers"],
     )
     assert response.status_code == 422
 
 
 def test_device_registration_rejects_unknown_user(
-    client: TestClient, test_data: dict[str, Any]
+    client: TestClient, test_data: dict[str, Any], login
 ) -> None:
+    admin = login("admin")
     keys = generate_device_keys()
     response = client.post(
         "/devices/register",
@@ -429,8 +434,30 @@ def test_device_registration_rejects_unknown_user(
             "device_type": "browser",
             "public_key": keys["public_key"],
         },
+        headers=admin["headers"],
     )
-    assert response.status_code == 404
+    # Authenticated admin cannot register a device for an unknown user_id -
+    # the server refuses because the body user_id does not match the
+    # session's user_id (anti-cross-user attack).
+    assert response.status_code == 403
+
+
+def test_device_registration_requires_authentication(
+    client: TestClient, test_data: dict[str, Any]
+) -> None:
+    """The legacy /devices/register endpoint must require authentication."""
+    keys = generate_device_keys()
+    response = client.post(
+        "/devices/register",
+        json={
+            "organisation_id": test_data["organisation_id"],
+            "user_id": test_data["admin_user_id"],
+            "device_name": "Unauthenticated Device",
+            "device_type": "browser",
+            "public_key": keys["public_key"],
+        },
+    )
+    assert response.status_code == 401
 
 
 def test_admin_can_list_devices(
@@ -478,6 +505,7 @@ def test_admin_cannot_access_another_organisation(
 def test_admin_can_approve_pending_device(
     client: TestClient, test_data: dict[str, Any], login
 ) -> None:
+    admin = login("admin")
     keys = generate_device_keys()
     registration = client.post(
         "/devices/register",
@@ -488,10 +516,10 @@ def test_admin_can_approve_pending_device(
             "device_type": "browser",
             "public_key": keys["public_key"],
         },
+        headers=admin["headers"],
     )
     assert registration.status_code == 201
     device_id = registration.json()["device_id"]
-    admin = login("admin")
 
     response = client.post(
         f"/organisations/{test_data['organisation_id']}/devices/{device_id}/approve",
@@ -515,6 +543,7 @@ def test_approving_non_pending_device_returns_404(
 def test_admin_can_revoke_device_and_its_sessions(
     client: TestClient, test_data: dict[str, Any], login
 ) -> None:
+    admin = login("admin")
     keys = generate_device_keys()
     registration = client.post(
         "/devices/register",
@@ -525,6 +554,7 @@ def test_admin_can_revoke_device_and_its_sessions(
             "device_type": "browser",
             "public_key": keys["public_key"],
         },
+        headers=admin["headers"],
     )
     device_id = registration.json()["device_id"]
     admin = login("admin")

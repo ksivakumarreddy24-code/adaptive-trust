@@ -7,8 +7,36 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  color: #1f2937;
-  background: #f5f7fb;
+  /* Light theme (default) — green accents on a clean light background */
+  --at-bg: #f0f7f3;
+  --at-surface: #ffffff;
+  --at-text: #0a1710;
+  --at-text-muted: #53665a;
+  --at-border: #d0e0d8;
+  --at-primary: #0b9d5b;
+  --at-primary-hover: #00ad68;
+  --at-danger: #dc2626;
+  --at-success: #16a34a;
+  --at-warning: #d97706;
+  --at-code-bg: #e8f5ee;
+
+  color: var(--at-text);
+  background: var(--at-bg);
+}
+
+:root[data-theme="dark"] {
+  /* Dark theme — the original AdaptiveTrust emerald-green dark UI */
+  --at-bg: #050a08;
+  --at-surface: #0a1310;
+  --at-text: #e8f4ed;
+  --at-text-muted: #81958a;
+  --at-border: #1a2520;
+  --at-primary: #21e58c;
+  --at-primary-hover: #16d77d;
+  --at-danger: #f87171;
+  --at-success: #4ade80;
+  --at-warning: #fbbf24;
+  --at-code-bg: #0d1914;
 }
 
 * {
