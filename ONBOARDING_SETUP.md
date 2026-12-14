@@ -141,3 +141,18 @@ No demo accounts were created in this handoff. To create a fresh isolated hospit
 - Database migration and live SMTP delivery: not executed here. Apply and verify `014` against `adaptivetrust_test`, and configure real SMTP credentials locally before demonstrating email delivery.
 
 This is a tested source update, not a claim that live PostgreSQL, SMTP, or production deployment has been validated in this environment.
+
+
+## Password reset and first-time Platform Admin setup
+
+1. Apply `Database/migrations/016_password_reset_and_public_rate_limits.sql` after migration 015.
+2. Configure the SMTP variables listed in `Backend/.env.example` and set `PASSWORD_RESET_BASE_URL` to the public `/reset-password` frontend URL.
+3. Open `/platform-admin`. If no Platform Admin exists, the page shows the one-time setup form. Enter the `PLATFORM_ADMIN_BOOTSTRAP_SECRET` from the backend environment; do not share or commit it.
+4. After the first Platform Admin is created, the setup form is no longer available. Sign in normally.
+5. Tenant users can use **Forgot password?** from the organisation login page; they must provide their organisation code and email. Platform admins can use the same flow from `/platform-admin`.
+
+Reset links expire after 20 minutes, can be used once, and revoke the account's existing sessions after a successful password change. If email delivery fails, check SMTP configuration and server logs; the public response intentionally does not reveal whether an account exists.
+
+## Organisation role and branding management
+
+Organisation administrators with the appropriate `roles.view`, `roles.manage`, `org.view`, and `org.settings.manage` permissions can open **Role management** and **Organisation settings** in the dashboard. The backend remains authoritative: it rejects permissions the current administrator does not hold and prevents removing the last active role manager.

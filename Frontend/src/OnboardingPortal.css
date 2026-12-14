@@ -1,2 +1,42 @@
 /* Styles for the organisation application, invitation and Platform Admin pages. */
 .onboard-shell{min-height:100vh;background:radial-gradient(circle at 15% 10%,#183d43 0,#101b27 45%,#0b111b 100%);color:#eaf2f5;padding:36px 18px;display:flex;align-items:center;flex-direction:column}.onboard-shell header{width:min(980px,100%);display:flex;align-items:center;gap:13px;margin:10px 0 34px}.onboard-mark{width:42px;height:42px;border-radius:13px;background:#4dd6b1;color:#08231f;display:grid;place-items:center;font-weight:900}.onboard-shell header b{display:block;letter-spacing:1.2px}.onboard-shell header b span{color:#4dd6b1}.onboard-shell header small{display:block;color:#90a8b0;font-size:9px;letter-spacing:2px;margin-top:4px}.onboard-card{width:min(980px,100%);background:#131f2b;border:1px solid #2b414b;border-radius:20px;padding:clamp(22px,4vw,42px);box-shadow:0 24px 70px #0005}.onboard-card h1{font-size:clamp(25px,4vw,36px);margin:6px 0 28px}.eyebrow{color:#4dd6b1;font-size:11px;letter-spacing:2px;font-weight:700}.onboard-form{display:grid;gap:18px}.onboard-form label{display:grid;gap:8px;color:#b8c9d0;font-size:13px}.onboard-form input,.onboard-form select,.onboard-form textarea,.platform-filters select{width:100%;background:#0c1721;color:#eaf2f5;border:1px solid #344b56;border-radius:9px;padding:12px 13px;outline:none}.onboard-form input:focus,.onboard-form select:focus,.onboard-form textarea:focus{border-color:#4dd6b1}.onboard-form textarea{min-height:70px;resize:vertical}.onboard-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.onboard-grid .wide{grid-column:1/-1}.onboard-form button,.application-actions button{border:0;border-radius:9px;padding:13px 18px;background:#4dd6b1;color:#08231f;font-weight:800;letter-spacing:.5px}.onboard-form button:disabled,.application-actions button:disabled{opacity:.55;cursor:wait}.onboard-footnote{color:#8fa4ad;font-size:12px;line-height:1.6}.onboard-error,.onboard-success{padding:12px;border-radius:9px;font-size:13px}.onboard-error{background:#4a222b;color:#ffc1c9}.onboard-success{background:#153b34;color:#9ef0d6}.platform-toolbar,.platform-filters{display:flex;align-items:center;justify-content:space-between;gap:14px}.platform-toolbar{color:#a8bdc5;font-size:13px;margin-bottom:25px}.platform-filters{margin-bottom:18px}.platform-filters h2{font-size:18px}.platform-filters select{max-width:170px}.secondary,.application-actions .danger{background:#263b46!important;color:#e6f1f4!important}.application-row{display:flex;justify-content:space-between;gap:20px;padding:18px 0;border-top:1px solid #2b414b}.application-row>div:first-child{display:grid;gap:6px}.application-row span,.application-row small{color:#9db1ba;font-size:12px}.application-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.application-actions button{font-size:11px;padding:10px 12px}.onboard-shell footer{margin:26px 0;color:#728b95;font-size:10px;letter-spacing:2px}@media(max-width:650px){.onboard-grid{grid-template-columns:1fr}.onboard-grid .wide{grid-column:auto}.application-row{flex-direction:column}.platform-filters{align-items:flex-start;flex-direction:column}}
+
+/* Keep onboarding visually consistent with the green animated login screen. */
+.onboard-shell{position:relative;isolation:isolate;display:flex;min-height:100vh;align-items:center;flex-direction:column;overflow:hidden;padding:48px 18px 30px;background:radial-gradient(ellipse at 18% 20%,rgba(0,186,105,.15),transparent 38%),radial-gradient(ellipse at 85% 80%,rgba(20,111,75,.16),transparent 36%),#040907;color:#e7f2ed}
+.onboard-shell>*:not(.login-orb):not(.login-grid):not(.theme-toggle){position:relative;z-index:1}
+.onboard-shell header{width:min(980px,100%);margin:12px 0 28px}
+.onboard-card{background:rgba(7,16,12,.91);border:1px solid rgba(90,190,130,.24);border-radius:20px;box-shadow:0 30px 100px rgba(0,0,0,.48),0 0 70px rgba(0,190,100,.07);backdrop-filter:blur(18px)}
+.onboard-mark{background:linear-gradient(145deg,#21e58c,#087b4a);color:#052315;box-shadow:0 0 24px rgba(33,229,140,.2)}
+.onboard-shell header b span{color:#21e58c}
+.onboard-shell header small{color:#81998b}
+.onboard-card h1{color:#effff5}
+.eyebrow{color:#62bd91}
+.onboard-form label{color:#b8d0c0}
+.onboard-form input,.onboard-form select,.onboard-form textarea,.platform-filters select{background:#07120c;color:#e7f2ed;border:1px solid rgba(126,190,155,.2)}
+.onboard-form input:focus,.onboard-form select:focus,.onboard-form textarea:focus{border-color:#21e58c;box-shadow:0 0 0 3px rgba(33,229,140,.08)}
+.onboard-form button,.application-actions button{background:linear-gradient(135deg,#21e58c,#0aa967);color:#042315;box-shadow:0 8px 24px rgba(10,169,103,.16)}
+.onboard-form button:hover,.application-actions button:hover{filter:brightness(1.08)}
+.onboard-footnote,.onboard-shell footer{color:#789585}
+.application-row{border-color:rgba(126,190,155,.13)}
+.application-row span,.application-row small{color:#91aa9a}
+.platform-toolbar{color:#b8d0c0}
+.secondary,.application-actions .danger{background:#14271c!important;color:#cce8d7!important;border:1px solid rgba(126,190,155,.2)!important}
+.onboard-success{background:rgba(19,105,62,.18);border:1px solid rgba(33,229,140,.2);color:#9ef0b9}
+.onboard-error{background:rgba(130,35,35,.18);border:1px solid rgba(238,104,104,.25);color:#ffb2b2}
+:root[data-theme="light"] .onboard-shell{background:radial-gradient(ellipse at 18% 20%,rgba(0,186,105,.12),transparent 38%),radial-gradient(ellipse at 85% 80%,rgba(20,111,75,.10),transparent 36%),#eaf4ee;color:#17251d}
+:root[data-theme="light"] .onboard-card{background:rgba(255,255,255,.94);border-color:#b9d9c5;box-shadow:0 25px 80px rgba(14,70,42,.14)}
+:root[data-theme="light"] .onboard-card h1,:root[data-theme="light"] .platform-filters h2{color:#17251d}
+:root[data-theme="light"] .onboard-form label{color:#42594b}
+:root[data-theme="light"] .onboard-form input,:root[data-theme="light"] .onboard-form select,:root[data-theme="light"] .onboard-form textarea,:root[data-theme="light"] .platform-filters select{background:#f7fbf8;color:#17251d;border-color:#cbded1}
+:root[data-theme="light"] .onboard-shell header small,:root[data-theme="light"] .onboard-footnote,:root[data-theme="light"] .onboard-shell footer,:root[data-theme="light"] .application-row span,:root[data-theme="light"] .application-row small{color:#607568}
+:root[data-theme="light"] .application-row{border-color:#d7e5dc}
+:root[data-theme="light"] .platform-toolbar{color:#42594b}
+@media(max-width:650px){.onboard-shell{padding-top:66px}.onboard-shell header{margin-bottom:22px}}
+
+
+/* Password visibility and post-reset sign-in actions. */
+.password-input-row{display:flex;align-items:stretch;gap:8px;width:100%}
+.password-input-row input{flex:1;min-width:0}
+.onboard-form .password-visibility-toggle{flex:0 0 auto;padding:0 14px;border:1px solid rgba(126,190,155,.25);border-radius:9px;background:#14271c;color:#cce8d7;box-shadow:none;font-weight:700;letter-spacing:0}
+.onboard-form .password-visibility-toggle:hover{filter:brightness(1.12)}
+:root[data-theme="light"] .onboard-form .password-visibility-toggle{background:#edf6f0;color:#28513a;border-color:#cbded1}

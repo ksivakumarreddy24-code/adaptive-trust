@@ -40,7 +40,7 @@ function getCoordinates(item) {
   return [latitude, longitude]
 }
 
-export default function GlobalLocationMap({ organisationId, token }) {
+export default function GlobalLocationMap({ organisationId, token, theme = 'dark' }) {
   const [observations, setObservations] = useState([])
   const [buildings, setBuildings] = useState([])
   const [countryFilter, setCountryFilter] = useState('all')
@@ -214,8 +214,10 @@ export default function GlobalLocationMap({ organisationId, token }) {
               className="global-map"
             >
               <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                attribution='&copy; OpenStreetMap contributors &copy; CARTO'
+                url={theme === 'dark'
+                  ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+                  : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png'}
               />
               {mappedBuildings.map((building) => (
                 <CircleMarker

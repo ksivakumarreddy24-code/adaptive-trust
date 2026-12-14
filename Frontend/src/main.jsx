@@ -6,7 +6,7 @@ import OnboardingPortal from './OnboardingPortal.jsx'
 
 // Choose a separate onboarding page when the browser opens one of these URLs.
 const path = window.location.pathname
-const portalMode = path === '/platform-admin' ? 'platform' : path === '/apply-organisation' ? 'apply' : path === '/accept-invitation' ? 'invite' : null
+const portalMode = path === '/platform-admin' ? 'platform' : path === '/apply-organisation' ? 'apply' : path === '/accept-invitation' ? 'invite' : path === '/reset-password' ? 'reset' : null
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

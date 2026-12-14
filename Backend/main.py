@@ -2344,4 +2344,6 @@ def registration_roles(organisation_id: UUID):
         return get_registration_roles(connection, organisation_id)
 
 from onboarding import router as onboarding_router
+from password_reset import router as password_reset_router
 app.include_router(onboarding_router)
+app.include_router(password_reset_router)

@@ -887,69 +887,35 @@ button:disabled{opacity:.55;cursor:not-allowed}
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* Shared theme switch: the dark green identity stays the default. */
+.theme-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:9px 12px;border:1px solid rgba(50,220,140,.35);border-radius:9px;background:rgba(7,24,15,.88);color:#a6f2c7;font-size:11px;font-weight:700;white-space:nowrap;backdrop-filter:blur(12px);transition:background .2s,border-color .2s,transform .2s}
+.theme-toggle:hover{border-color:#21e58c;transform:translateY(-1px)}
+.login-screen>.theme-toggle{position:absolute;top:18px;right:20px;z-index:10}
+.command-topbar .theme-toggle{flex-shrink:0}
 
-:root,
-[data-theme="dark"] {
-  color-scheme: dark;
-  --theme-bg: #0b1220;
-  --theme-text: #f1f5f9;
-  --theme-card: #111c2e;
-}
+/* Light mode changes the surfaces but keeps AdaptiveTrust green accents. */
+:root[data-theme="light"]{color-scheme:light;--bg:#f2f7f4;--panel:#fff;--panel2:#f7fbf8;--line:rgba(20,105,65,.16);--muted:#607568;--text:#17251d}
+:root[data-theme="light"] body{background:#f2f7f4;color:#17251d}
+:root[data-theme="light"] .command-app,:root[data-theme="light"] .command-main{background:#f2f7f4;color:#17251d}
+:root[data-theme="light"] .command-sidebar{background:#e8f2ec;border-color:#cbded1}
+:root[data-theme="light"] .command-topbar{background:rgba(255,255,255,.9);border-color:#d7e5dc}
+:root[data-theme="light"] .surface,:root[data-theme="light"] .metric-card,:root[data-theme="light"] .welcome-meta,:root[data-theme="light"] .table-surface,:root[data-theme="light"] .event-panel,:root[data-theme="light"] .device-summary{background:#fff;color:#17251d;border-color:#d7e5dc;box-shadow:0 8px 28px rgba(28,75,48,.06)}
+:root[data-theme="light"] .surface h3,:root[data-theme="light"] .welcome-row h2,:root[data-theme="light"] .topbar-left h1,:root[data-theme="light"] .data-table td,:root[data-theme="light"] .event-copy strong,:root[data-theme="light"] .device-breakdown b{color:#17251d}
+:root[data-theme="light"] .surface p,:root[data-theme="light"] .welcome-row p,:root[data-theme="light"] .breadcrumb,:root[data-theme="light"] .metric-note,:root[data-theme="light"] .data-table th{color:#64776b}
+:root[data-theme="light"] .event-toolbar input,:root[data-theme="light"] .event-toolbar select,:root[data-theme="light"] .onboard-form input,:root[data-theme="light"] .onboard-form select,:root[data-theme="light"] .onboard-form textarea{background:#fff;color:#17251d;border-color:#cbded1}
+:root[data-theme="light"] .theme-toggle{background:#fff;color:#087b4a;border-color:#9bcbb0}
+:root[data-theme="light"] .login-screen{background:radial-gradient(ellipse at 18% 20%,rgba(0,186,105,.14),transparent 38%),radial-gradient(ellipse at 85% 80%,rgba(20,111,75,.12),transparent 36%),#eaf4ee}
+:root[data-theme="light"] .login-shell{background:rgba(255,255,255,.94);border-color:#b9d9c5;box-shadow:0 25px 80px rgba(14,70,42,.14)}
+:root[data-theme="light"] .login-form-side{background:#fff;color:#17251d}
+:root[data-theme="light"] .login-heading h2,:root[data-theme="light"] .login-form label{color:#17251d}
+:root[data-theme="light"] .login-form input{background:#f6faf7;color:#17251d;border-color:#d0e2d6}
+:root[data-theme="light"] .login-form input::placeholder{color:#84978b}
+:root[data-theme="light"] .login-bottom{color:#547565}
 
-[data-theme="light"] {
-  color-scheme: light;
-  --theme-bg: #f4f7fb;
-  --theme-text: #172033;
-  --theme-card: #ffffff;
-}
-
-body {
-  background: var(--theme-bg);
-  color: var(--theme-text);
-}
-
-.theme-toggle {
-  position: fixed;
-  top: 15px;
-  right: 20px;
-  z-index: 9999;
-  padding: 9px 15px;
-  border-radius: 8px;
-  border: 1px solid #64748b;
-  cursor: pointer;
-  background: var(--theme-card);
-  color: var(--theme-text);
-}
-
-:root,
-[data-theme="dark"] {
-  color-scheme: dark;
-  --theme-bg: #0b1220;
-  --theme-text: #f1f5f9;
-  --theme-card: #111c2e;
-}
-
-[data-theme="light"] {
-  color-scheme: light;
-  --theme-bg: #f4f7fb;
-  --theme-text: #172033;
-  --theme-card: #ffffff;
-}
-
-body {
-  background: var(--theme-bg);
-  color: var(--theme-text);
-}
-
-.theme-toggle {
-  position: fixed;
-  top: 15px;
-  right: 20px;
-  z-index: 9999;
-  padding: 9px 15px;
-  border-radius: 8px;
-  border: 1px solid #64748b;
-  cursor: pointer;
-  background: var(--theme-card);
-  color: var(--theme-text);
-}
+/* Subtle motion makes the same green network atmosphere appear on every portal. */
+.login-screen:before{content:"";position:absolute;inset:-30%;pointer-events:none;background:radial-gradient(circle,rgba(32,229,140,.10) 1px,transparent 2px);background-size:34px 34px;opacity:.32;animation:networkDrift 36s linear infinite}
+.login-orb{animation:orbFloat 12s ease-in-out infinite alternate}
+.orb-two{animation-delay:-5s}
+@keyframes networkDrift{from{transform:translate3d(0,0,0)}to{transform:translate3d(34px,34px,0)}}
+@keyframes orbFloat{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(-18px,20px,0) scale(1.06)}}
+@media(prefers-reduced-motion:reduce){.login-screen:before,.login-orb{animation:none}}

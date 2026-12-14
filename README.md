@@ -424,3 +424,17 @@ The project provides a foundation for continuous access evaluation instead of re
 ## Organisation onboarding and demo setup
 
 See [ONBOARDING_SETUP.md](ONBOARDING_SETUP.md) for the Platform Super Admin bootstrap, organisation application and first-admin invitation flow, SMTP/OTP configuration, migration `014`, Windows/Git Bash setup commands, and the five-minute investor demo sequence.
+
+
+## Consolidated security and administration update
+
+Apply database migration `Database/migrations/016_password_reset_and_public_rate_limits.sql` after migrations 001–015. The update adds single-use email password reset for organisation users and Platform Super Admins, revokes active sessions after a successful reset, adds first-time Platform Admin setup in `/platform-admin`, and exposes organisation role and branding management in the administrator dashboard. Public Platform Admin login and organisation application requests use the existing hashed rate-limit buckets.
+
+Configure these environment values before using password reset email:
+
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`
+- `SMTP_USE_SSL=true` only when the SMTP provider requires implicit TLS; otherwise STARTTLS is used.
+- `PASSWORD_RESET_BASE_URL=https://your-domain.example/reset-password` (use the actual public frontend URL).
+- Keep `PLATFORM_ADMIN_BOOTSTRAP_SECRET` at least 32 characters and provide it only during first-time setup.
+
+Password reset returns a generic response whether or not an account exists. Reset tokens are stored as hashes, expire after 20 minutes, are single-use, and trigger session revocation. SMTP delivery must be tested with your own provider credentials before production use.

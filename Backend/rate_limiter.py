@@ -247,3 +247,41 @@ def clear_login_rate_limit(
             """,
             (account_ip_hash,),
         )
+
+def check_public_rate_limit(connection: Any, identifier: str, maximum_attempts: int, window_seconds: int = 900) -> int:
+    """Return retry seconds for a public endpoint bucket, or zero when allowed."""
+    key_hash = _make_key_hash(None, "public", identifier)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT attempts, GREATEST(1, CEIL(EXTRACT(EPOCH FROM
+                   (window_started_at + (%s * INTERVAL '1 second') - CURRENT_TIMESTAMP)))::INTEGER)
+               FROM login_rate_limits
+               WHERE key_hash = %s AND window_started_at > CURRENT_TIMESTAMP - (%s * INTERVAL '1 second')""",
+            (window_seconds, key_hash, window_seconds),
+        )
+        row = cursor.fetchone()
+    if row and row[0] >= maximum_attempts:
+        return row[1]
+    return 0
+
+
+def record_public_rate_limit_attempt(connection: Any, identifier: str, window_seconds: int = 900) -> None:
+    """Increment a hashed public endpoint bucket atomically."""
+    key_hash = _make_key_hash(None, "public", identifier)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO login_rate_limits (key_hash, window_started_at, attempts, updated_at)
+               VALUES (%s, CURRENT_TIMESTAMP, 1, CURRENT_TIMESTAMP)
+               ON CONFLICT (key_hash) DO UPDATE SET
+                 attempts = CASE WHEN login_rate_limits.window_started_at <= CURRENT_TIMESTAMP - (%s * INTERVAL '1 second') THEN 1 ELSE login_rate_limits.attempts + 1 END,
+                 window_started_at = CASE WHEN login_rate_limits.window_started_at <= CURRENT_TIMESTAMP - (%s * INTERVAL '1 second') THEN CURRENT_TIMESTAMP ELSE login_rate_limits.window_started_at END,
+                 updated_at = CURRENT_TIMESTAMP""",
+            (key_hash, window_seconds, window_seconds),
+        )
+
+
+def clear_public_rate_limit(connection: Any, identifier: str) -> None:
+    """Clear a public endpoint bucket after a successful authentication."""
+    key_hash = _make_key_hash(None, "public", identifier)
+    with connection.cursor() as cursor:
+        cursor.execute("DELETE FROM login_rate_limits WHERE key_hash = %s", (key_hash,))

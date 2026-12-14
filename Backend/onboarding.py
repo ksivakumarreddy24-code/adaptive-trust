@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, field_validator
 from argon2.exceptions import InvalidHashError, VerificationError
 from auth import password_hasher
 from database import get_connection, hash_token
+from rate_limiter import check_public_rate_limit, record_public_rate_limit_attempt, clear_public_rate_limit
 
 router = APIRouter(tags=["organisation onboarding"])
 
@@ -152,6 +153,14 @@ def _platform_admin(authorization: str | None) -> dict[str, Any]:
     return {"id": row[0], "email": row[1], "full_name": row[2]}
 
 
+@router.get("/platform/status")
+def platform_status() -> dict[str, bool]:
+    with get_connection() as conn, conn.cursor() as cur:
+        cur.execute("SELECT EXISTS(SELECT 1 FROM platform_admins)")
+        initialized = bool(cur.fetchone()[0])
+    return {"initialized": initialized}
+
+
 @router.post("/platform/bootstrap", status_code=201)
 def bootstrap_platform_admin(data: PlatformBootstrap) -> dict[str, str]:
     configured = os.getenv("PLATFORM_ADMIN_BOOTSTRAP_SECRET", "")
@@ -174,32 +183,46 @@ def bootstrap_platform_admin(data: PlatformBootstrap) -> dict[str, str]:
 
 @router.post("/platform/login")
 def platform_login(data: PlatformLogin, request: Request) -> dict[str, Any]:
-    with get_connection() as conn, conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, email, full_name, password_hash FROM platform_admins WHERE lower(email)=lower(%s) AND is_active=TRUE",
-            (data.email.strip().lower(),),
-        )
-        row = cur.fetchone()
-        if row is None:
-            raise HTTPException(status_code=401, detail="Invalid email or password")
-        try:
-            valid = password_hasher.verify(row[3], data.password)
-        except (VerificationError, InvalidHashError, TypeError):
-            valid = False
-        if not valid:
-            raise HTTPException(status_code=401, detail="Invalid email or password")
-        token = secrets.token_urlsafe(48)
-        cur.execute(
-            """INSERT INTO platform_admin_sessions
-               (platform_admin_id, token_hash, expires_at, last_ip, last_user_agent)
-               VALUES (%s, %s, %s, %s, %s)""",
-            (row[0], hash_token(token), datetime.now(timezone.utc) + timedelta(hours=8),
-             get_client_ip(request), 
-             request.headers.get("user-agent", "")[:1000]),
-        )
-        cur.execute("UPDATE platform_admins SET last_login_at=CURRENT_TIMESTAMP WHERE id=%s", (row[0],))
-    return {"access_token": token, "token_type": "bearer", "expires_in": 28800,
-            "admin": {"id": str(row[0]), "email": row[1], "full_name": row[2]}}
+    client_ip = get_client_ip(request) or "unknown"
+    limit_key = f"platform-login-account:{client_ip}:{data.email.strip().lower()}"
+    ip_limit_key = f"platform-login-ip:{client_ip}"
+    failed = False
+    with get_connection() as conn:
+        wait = max(check_public_rate_limit(conn, limit_key, 5, 900), check_public_rate_limit(conn, ip_limit_key, 15, 900))
+        if wait:
+            raise HTTPException(status_code=429, detail=f"Too many login attempts. Try again in {wait} seconds.", headers={"Retry-After": str(wait)})
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, email, full_name, password_hash FROM platform_admins WHERE lower(email)=lower(%s) AND is_active=TRUE",
+                (data.email.strip().lower(),),
+            )
+            row = cur.fetchone()
+            if row is None:
+                failed = True
+            else:
+                try:
+                    valid = password_hasher.verify(row[3], data.password)
+                except (VerificationError, InvalidHashError, TypeError):
+                    valid = False
+                if not valid:
+                    failed = True
+                else:
+                    token = secrets.token_urlsafe(48)
+                    cur.execute(
+                        """INSERT INTO platform_admin_sessions
+                           (platform_admin_id, token_hash, expires_at, last_ip, last_user_agent)
+                           VALUES (%s, %s, %s, %s, %s)""",
+                        (row[0], hash_token(token), datetime.now(timezone.utc) + timedelta(hours=8),
+                         client_ip, request.headers.get("user-agent", "")[:1000]),
+                    )
+                    cur.execute("UPDATE platform_admins SET last_login_at=CURRENT_TIMESTAMP WHERE id=%s", (row[0],))
+                    clear_public_rate_limit(conn, limit_key)
+                    return {"access_token": token, "token_type": "bearer", "expires_in": 28800,
+                            "admin": {"id": str(row[0]), "email": row[1], "full_name": row[2]}}
+    with get_connection() as limit_conn:
+        record_public_rate_limit_attempt(limit_conn, limit_key, 900)
+        record_public_rate_limit_attempt(limit_conn, ip_limit_key, 900)
+    raise HTTPException(status_code=401, detail="Invalid email or password")
 
 
 @router.post("/platform/logout")
@@ -213,25 +236,37 @@ def platform_logout(authorization: str | None = Header(default=None)) -> dict[st
 
 
 @router.post("/organisations/apply", status_code=201)
-def submit_application(data: OrganisationApplication) -> dict[str, str]:
+def submit_application(data: OrganisationApplication, request: Request) -> dict[str, str]:
+    client_ip = get_client_ip(request) or "unknown"
+    limit_key = f"organisation-apply-email:{client_ip}:{data.official_email}"
+    ip_limit_key = f"organisation-apply-ip:{client_ip}"
+    duplicate = False
+    app_id = None
     with get_connection() as conn, conn.cursor() as cur:
+        wait = max(check_public_rate_limit(conn, limit_key, 3, 3600), check_public_rate_limit(conn, ip_limit_key, 10, 3600))
+        if wait:
+            raise HTTPException(status_code=429, detail=f"Too many applications. Try again in {wait} seconds.", headers={"Retry-After": str(wait)})
+        record_public_rate_limit_attempt(conn, limit_key, 3600)
+        record_public_rate_limit_attempt(conn, ip_limit_key, 3600)
         cur.execute(
             """SELECT id FROM organisation_applications
                WHERE status='pending' AND lower(official_email)=lower(%s)
                LIMIT 1""", (data.official_email,)
         )
-        if cur.fetchone():
-            raise HTTPException(status_code=409, detail="A pending application already exists for this official email")
-        cur.execute(
-            """INSERT INTO organisation_applications
-               (organisation_name, organisation_type, official_email, domain, contact_name,
-                contact_phone, address, city, country, website, first_admin_name, first_admin_email)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-            (data.organisation_name.strip(), data.organisation_type, data.official_email, data.domain,
-             data.contact_name.strip(), data.contact_phone, data.address, data.city,
-             data.country, data.website, data.first_admin_name.strip(), data.first_admin_email),
-        )
-        app_id = cur.fetchone()[0]
+        duplicate = cur.fetchone() is not None
+        if not duplicate:
+            cur.execute(
+                """INSERT INTO organisation_applications
+                   (organisation_name, organisation_type, official_email, domain, contact_name,
+                    contact_phone, address, city, country, website, first_admin_name, first_admin_email)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                (data.organisation_name.strip(), data.organisation_type, data.official_email, data.domain,
+                 data.contact_name.strip(), data.contact_phone, data.address, data.city,
+                 data.country, data.website, data.first_admin_name.strip(), data.first_admin_email),
+            )
+            app_id = cur.fetchone()[0]
+    if duplicate:
+        raise HTTPException(status_code=409, detail="A pending application already exists for this official email")
     return {"message": "Application submitted for review", "application_id": str(app_id), "status": "pending"}
 
 
