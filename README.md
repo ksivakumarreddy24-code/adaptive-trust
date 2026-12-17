@@ -1,133 +1,291 @@
-# BYOX
-# AdaptiveTrust – Zero-Trust Security Gateway
+# AdaptiveTrust — Continuous Session Security Platform
 
-**AdaptiveTrust** is a zero-trust security gateway designed to continuously evaluate access to protected application resources using session validation, device trust, security challenges and adaptive risk scoring.
+**A healthcare-first Zero-Trust Security Gateway that continuously evaluates access to protected application resources.**
 
-The project demonstrates that a successful login alone should not guarantee continued access. Every protected request must pass through the security gateway, where the session, user, device and risk signals are evaluated.
+AdaptiveTrust is a security platform prototype designed around one principle:
+
+> Successful login should not mean permanent trust.
+
+Traditional authentication verifies a user at login. AdaptiveTrust adds another layer: it evaluates the user's session, registered device, request context and security signals when they access protected resources.
+
+The project currently demonstrates this approach through a hospital-themed application with administrator, doctor and nurse workflows.
+
+**Project status:** Working prototype / MVP foundation  
+**Primary use case:** Healthcare application access security  
+**Repository:** https://github.com/ksivakumarreddy24-code/adaptive-trust
 
 ---
 
-## 1. Problem Statement
+## Table of Contents
 
-Traditional authentication systems generally verify a user's identity during login. However, after successful authentication, a session may remain active even when the device becomes compromised, revoked or suspicious.
+1. [The Problem](#1-the-problem)
+2. [Our Approach](#2-our-approach)
+3. [Key Features](#3-key-features)
+4. [How AdaptiveTrust Works](#4-how-adaptivetrust-works)
+5. [Hospital Demonstration](#5-hospital-demonstration)
+6. [Technology Stack](#6-technology-stack)
+7. [Architecture](#7-architecture)
+8. [Project Structure](#8-project-structure)
+9. [Database Design](#9-database-design)
+10. [Installation](#10-installation)
+11. [Environment Configuration](#11-environment-configuration)
+12. [Database Setup and Migrations](#12-database-setup-and-migrations)
+13. [Running the Application](#13-running-the-application)
+14. [API Documentation](#14-api-documentation)
+15. [Security and Risk Evaluation](#15-security-and-risk-evaluation)
+16. [Location Intelligence](#16-location-intelligence)
+17. [Testing](#17-testing)
+18. [Current Limitations](#18-current-limitations)
+19. [Roadmap](#19-roadmap)
+20. [Security Notice](#20-security-notice)
+21. [Contributing](#21-contributing)
+22. [Project Vision](#22-project-vision)
 
-This creates security risks such as:
+---
 
-- Unauthorized access through stolen session tokens.
-- Access from revoked devices.
-- Misuse of active sessions.
-- Suspicious access to sensitive resources.
-- Lack of continuous session-level security evaluation.
+## 1. The Problem
 
-AdaptiveTrust addresses these problems through a zero-trust approach that validates active sessions and evaluates risk before allowing access to protected resources.
+Authentication systems generally establish a user's identity when they log in. After authentication, many applications continue to trust the session until it expires or the user logs out.
 
-## 2. Project Objectives
+But the security situation can change after login.
 
-- Implement a zero-trust security gateway.
-- Provide secure user authentication and role-based access control.
-- Register, approve and revoke devices.
-- Maintain server-side user sessions.
-- Support one-time cryptographic security challenges.
-- Calculate risk scores using security signals.
-- Allow or block protected requests based on risk decisions.
-- Provide an administrative dashboard for monitoring devices, sessions and security events.
+For example:
+
+- A session token may be stolen.
+- A registered device may be revoked.
+- A user account may become inactive.
+- An unusual network or location context may appear.
+- A sensitive resource may be accessed under suspicious circumstances.
+- An administrator may need to investigate or terminate an active session.
+
+A successful login does not guarantee that every later request is safe.
+
+This is particularly important in healthcare environments, where applications contain sensitive patient and clinical information.
+
+**The central problem:** How can an application continuously evaluate whether an existing session should still be trusted?
+
+## 2. Our Approach
+
+AdaptiveTrust introduces a security gateway between an authenticated user and protected application resources.
+
+It combines:
+
+- User authentication
+- Device registration and approval
+- Cryptographic device challenges
+- Server-side session management
+- Multi-factor authentication
+- Request-context evaluation
+- Adaptive risk scoring
+- Organisation-level access policies
+- Security-event monitoring
+- Administrative session and device controls
+
+Rather than relying exclusively on the initial login, the gateway evaluates protected access requests and applies the configured security policy.
+
+AdaptiveTrust is designed to integrate with applications through protected routes and APIs. It does not automatically protect every application installed on a device.
 
 ## 3. Key Features
 
-### Authentication and Authorization
-- User login with password verification.
+### 3.1 Authentication and Account Security
+
+- Password-based authentication.
+- Argon2 password hashing.
+- Organisation-aware user accounts.
+- User activation and access-state checks.
 - Role-based access control.
-- Organisation-level data isolation.
-- Active and inactive user validation.
+- Password-reset workflow.
+- Login rate limiting.
+- Multi-factor authentication using TOTP.
 
-### Device Management
+### 3.2 Device Trust
+
 - Device registration.
-- Pending device approval.
-- Device revocation.
-- Automatic revocation of active sessions belonging to a revoked device.
-- Device activity tracking.
-
-### Session Management
-- Server-side session storage.
-- Secure session token hashing.
-- Session expiration.
-- Session revocation.
-- Session activity tracking.
-
-### Security Challenges
-- One-time security challenges.
-- Cryptographic signature verification.
-- Challenge expiration.
-- Replay protection.
-- Invalid signature rejection.
-
-### Adaptive Risk Engine
-The risk engine evaluates security signals using a weighted rule-based scoring mechanism.
-
-| Security signal | Risk weight |
-|---|---:|
-| New device | 15 |
-| Unusual IP | 8 |
-| Unusual location | 15 |
-| Unusual time | 5 |
-| Failed verification | 12 |
-| High request count | 10 |
-| Sensitive page access | 10 |
-| Different browser | 5 |
-| Multiple locations | 20 |
-
-The risk score is capped at 100.
-
-**Risk decisions:**
-
-| Risk score | Decision |
-|---|---|
-| 0–24 | Allow |
-| 25–49 | Monitor |
-| 50–74 | Step-up |
-| 75–100 | Restrict |
-
-The current risk engine is rule-based. The weights are illustrative and do not represent probabilities.
-
-### Security Gateway
-The gateway:
-- Validates the session token.
-- Checks session status and expiration.
-- Checks user and device status.
-- Calculates the risk score.
-- Records security events.
-- Allows or blocks protected requests based on the decision.
-
-Currently, `allow` and `monitor` decisions permit access. `step_up` and `restrict` decisions block access pending further verification or policy handling.
-
-### Admin Dashboard
-The React dashboard provides:
-- Security summary.
-- Recent security events.
-- Registered device information.
-- Session information.
 - Device approval and revocation.
+- Device status tracking.
+- Cryptographic challenge-response verification using Ed25519.
+- Challenge expiration.
+- One-time challenge verification.
+- Protection against replaying previously used challenges.
+
+A user account and a device are separate security entities. Having a valid account does not automatically mean that every device is trusted.
+
+### 3.3 Session Management
+
+- Server-side session records.
+- Hashed session-token storage.
+- Session expiration.
+- Session activity tracking.
 - Session revocation.
+- Device-to-session association.
+- Protected-resource session validation.
 
-## 4. Technology Stack
+### 3.4 Adaptive Security Gateway
 
-| Component | Technology |
+The gateway evaluates protected application requests before they reach protected resources.
+
+It checks relevant session, user, device and risk information and records the resulting security decision.
+
+### 3.5 Security Monitoring
+
+The administrative interface provides security information such as:
+
+- Security-event history.
+- Risk and decision information.
+- Session information.
+- Device activity.
+- Monitoring analytics.
+- Security alerts.
+- Administrative investigation and revocation workflows.
+
+### 3.6 Hospital Workflows
+
+The demonstration application includes separate role-based workspaces.
+
+**Administrator**
+- Manage users and devices.
+- Review sessions.
+- Monitor security events.
+- Manage access and organisation settings according to permissions.
+
+**Doctor**
+- Work with assigned patient information.
+- Record clinical notes and diagnoses.
+- Save treatment-related information.
+
+**Nurse**
+- View relevant saved patient records.
+- Record nursing observations and care-related information.
+
+These are demonstration workflows. They should not be treated as a certified electronic health record or clinical decision-support product.
+
+### 3.7 Organisation Onboarding
+
+The project includes organisation onboarding workflows, including:
+
+- Organisation applications.
+- Platform administrator review.
+- Organisation approval and suspension controls.
+- First administrator invitation.
+- User access management.
+- Organisation-level role and permission management.
+
+Email-based workflows require valid SMTP configuration.
+
+## 4. How AdaptiveTrust Works
+
+The conceptual access flow is:
+
+1. A user authenticates.
+2. The application identifies the user's organisation and account.
+3. The device is registered and checked against organisation policy.
+4. A server-side session is created.
+5. Device proof and other required authentication checks are completed.
+6. The user requests a protected resource.
+7. AdaptiveTrust validates the session, user and device.
+8. The gateway collects available request-context and risk signals.
+9. The risk engine evaluates the signals.
+10. The configured policy determines whether the request is allowed, monitored or blocked.
+11. A security event is recorded for administrative visibility.
+
+### Simplified architecture
+
+```text
+              USER
+                |
+                v
+        React Frontend
+                |
+                v
+       FastAPI Application
+                |
+                v
+       Authentication Layer
+                |
+                v
+        Device Verification
+                |
+                v
+        Session Management
+                |
+                v
+       AdaptiveTrust Gateway
+                |
+                v
+       Risk and Policy Engine
+                |
+          +-----+------+
+          |            |
+          v            v
+       Allow         Block
+          |            |
+          v            v
+    Protected       Security
+    Resources        Decision
+          |
+          v
+     Audit Events
+          |
+          v
+    Admin Dashboard
+```
+
+## 5. Hospital Demonstration
+
+The hospital environment demonstrates how continuous session security can work in an organisation with sensitive information.
+
+Example:
+
+1. A doctor signs in.
+2. The registered device is checked.
+3. The doctor accesses a protected patient resource.
+4. The gateway evaluates the session and request context.
+5. A suspicious context can increase the risk score.
+6. The policy determines the access response.
+7. An administrator can review the security event and take appropriate action.
+
+The application also demonstrates separate Doctor and Nurse workspaces.
+
+All demonstration patient information should be fictional or otherwise authorised for testing. Do not use real patient information in a public demo.
+
+## 6. Technology Stack
+
+| Layer | Technology |
 |---|---|
 | Frontend | React |
 | Frontend build tool | Vite |
 | Backend | Python |
-| Backend framework | FastAPI |
+| API framework | FastAPI |
 | Database | PostgreSQL |
 | Database driver | Psycopg |
-| Authentication | Password hashing and server-side sessions |
-| Cryptography | Ed25519 signature verification |
-| API documentation | Swagger UI / OpenAPI |
+| Authentication | Argon2 |
+| Device cryptography | Ed25519 |
+| MFA | TOTP |
+| Risk evaluation | Rule-based scoring with optional anomaly-detection integration |
+| Location context | GeoIP / MaxMind database |
+| API documentation | OpenAPI / Swagger UI |
 | Backend testing | Pytest |
 | Type checking | Pyright |
-| Frontend linting | ESLint |
+| Frontend validation | ESLint |
 | Version control | Git and GitHub |
 
-## 5. Project Structure
+## 7. Architecture
+
+AdaptiveTrust currently follows a modular-monolith architecture.
+
+The backend is one FastAPI application organised into modules for authentication, devices, sessions, policies, risk evaluation, monitoring, location and other application capabilities.
+
+The frontend is a React application that communicates with the backend through API requests.
+
+PostgreSQL stores organisation, user, device, session, challenge, patient and security-event information.
+
+A modular monolith is appropriate for the current prototype because it keeps development and deployment manageable while maintaining logical separation between responsibilities.
+
+Individual modules can be separated into services later if real deployment requirements justify doing so.
+
+## 8. Project Structure
+
+The following is a high-level structure. It is not an exhaustive list of every source file.
 
 ```text
 adaptive-trust/
@@ -136,63 +294,76 @@ adaptive-trust/
 │   ├── main.py
 │   ├── database.py
 │   ├── auth.py
-│   ├── schemas.py
 │   ├── security.py
 │   ├── sessions.py
 │   ├── devices.py
 │   ├── gateway.py
 │   ├── gateway_middleware.py
 │   ├── risk_engine.py
+│   ├── risk_signals.py
 │   ├── security_events.py
 │   ├── dashboard.py
-│   ├── demo.py
+│   ├── onboarding.py
+│   ├── password_reset.py
+│   ├── monitoring/
+│   ├── location/
+│   ├── mfa/
+│   ├── ml/
 │   └── tests/
-│       └── test_api.py
 │
 ├── Database/
 │   ├── schema.sql
-│   └── tables.sql
+│   └── migrations/
 │
 ├── Frontend/
+│   ├── public/
 │   ├── src/
+│   │   ├── components/
 │   │   ├── services/
-│   │   │   └── api.js
-│   │   └── App.jsx
-│   ├── vite.config.js
-│   └── package.json
+│   │   ├── App.jsx
+│   │   └── App.css
+│   ├── package.json
+│   └── vite.config.js
 │
+├── docs/
 ├── README.md
-├── requirements.txt
 └── .gitignore
 ```
 
-## 6. Database Design
+## 9. Database Design
 
-AdaptiveTrust uses PostgreSQL.
+AdaptiveTrust uses PostgreSQL for persistent application and security data.
 
-The database contains six main tables:
+Important entities include:
 
-| Table | Purpose |
+| Entity | Purpose |
 |---|---|
-| organisations | Stores organisation information |
-| users | Stores user accounts and roles |
-| devices | Stores registered devices and their status |
-| sessions | Stores active and historical sessions |
-| challenges | Stores one-time security challenges |
-| security_events | Stores security decisions and event information |
+| Organisations | Organisation identity and configuration |
+| Users | User accounts and organisation roles |
+| Devices | Registered devices and approval status |
+| Sessions | Active and historical user sessions |
+| Challenges | One-time cryptographic verification challenges |
+| Security events | Risk decisions and security audit information |
+| Patients | Hospital demonstration patient information |
+| Patient assignments | Patient-to-user access relationships |
 
-The schema uses UUID identifiers, foreign keys, constraints and indexes to support organisation-level data separation and relationships.
+Additional tables support MFA, policies, onboarding, location information, monitoring and other application workflows.
 
-## 7. Installation and Setup
+The database uses UUID identifiers, relational constraints and organisation-scoped relationships.
+
+## 10. Installation
 
 ### Prerequisites
 
-Install the following:
+Install:
 
 - Python 3
 - Node.js and npm
 - PostgreSQL
 - Git
+- Visual Studio Code or another editor
+
+The commands below use Windows with Git Bash.
 
 ### Step 1: Clone the repository
 
@@ -202,222 +373,426 @@ git clone https://github.com/ksivakumarreddy24-code/adaptive-trust.git
 cd adaptive-trust
 ```
 
-### Step 2: Configure PostgreSQL
+### Step 2: Create a Python virtual environment
 
-Create a PostgreSQL database named:
+```bash
+cd Backend
+
+python -m venv venv
+
+source venv/Scripts/activate
+```
+
+### Step 3: Install backend dependencies
+
+```bash
+python -m pip install --upgrade pip
+
+python -m pip install -r requirements.txt
+```
+
+### Step 4: Configure PostgreSQL
+
+Create the required PostgreSQL database.
+
+For development and testing, use separate databases where possible:
 
 ```text
 adaptivetrust
+adaptivetrust_test
 ```
 
-Open pgAdmin, select the database and execute:
+Do not run test migrations or test scripts against the main development database.
+
+### Step 5: Configure environment variables
+
+Create `Backend/.env` locally using the example in the next section.
+
+Never commit real credentials.
+
+### Step 6: Apply the database schema and migrations
+
+For a fresh test database, apply the baseline schema and migrations in numeric order.
+
+Before using the automated migration script, inspect its migration list and confirm it includes every migration present in `Database/migrations/` on your checked-out branch.
+
+The project migration helper is designed to protect the main development database and target `adaptivetrust_test`.
+
+For an existing database, apply only the migrations that are genuinely pending. Do not blindly rerun every migration against an existing database.
+
+### Step 7: Install frontend dependencies
+
+Open a second terminal:
+
+```bash
+cd Frontend
+
+npm ci
+```
+
+### Step 8: Start the application
+
+Start the backend and frontend using the commands in [Running the Application](#13-running-the-application).
+
+## 11. Environment Configuration
+
+Create:
 
 ```text
-Database/schema.sql
+Backend/.env
 ```
 
-Run the schema only when initializing a new, empty database.
-
-### Step 3: Configure backend environment variables
-
-Create a file named `Backend/.env`.
-
-Add your own PostgreSQL connection details:
+Example structure:
 
 ```env
 DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=adaptivetrust
 DB_USER=your_postgres_username
-DB_PASSWORD=your_postgres_password
+DB_PASSWORD=your_local_database_password
+
+GEOIP_DATABASE_PATH=your_local_geolite_database_path
+
+SMTP_HOST=
+SMTP_PORT=
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_FROM_EMAIL=
+
+EMAIL_OTP_SECRET=replace_with_a_random_secret
+PLATFORM_ADMIN_BOOTSTRAP_SECRET=replace_with_a_separate_random_secret
+FRONTEND_BASE_URL=http://localhost:5173
 ```
 
-Do not upload `.env` or real credentials to GitHub.
+The exact environment variables required depend on the enabled features and configuration in the current backend branch.
 
-### Step 4: Install backend dependencies
-
-From the project root:
+Generate random secrets locally. For example:
 
 ```bash
-cd Backend
-
-python -m venv venv
+openssl rand -hex 32
 ```
 
-Activate the environment in Git Bash:
+Use different secrets for different purposes.
 
-```bash
-source venv/Scripts/activate
+Do not paste real passwords, SMTP credentials, API keys or private cryptographic keys into GitHub or public documentation.
+
+The GeoIP database is optional. If it is not configured, IP-based location enrichment may be unavailable.
+
+## 12. Database Setup and Migrations
+
+Database schema changes are stored in:
+
+```text
+Database/
+    schema.sql
+    migrations/
 ```
 
-Install dependencies:
+Migration files are numbered so that changes can be applied in order.
 
-```bash
-pip install -r ../requirements.txt
-```
+For a fresh installation:
 
-### Step 5: Start the backend
+1. Create an empty test database.
+2. Apply the baseline schema.
+3. Apply migration files in numeric order.
+4. Confirm that the required tables and columns exist.
+5. Run the backend tests.
+
+For an existing installation:
+
+1. Identify which migrations have already been applied.
+2. Inspect the current database schema.
+3. Identify pending migrations.
+4. Back up the database.
+5. Apply only the required migrations.
+6. Verify the application and database.
+
+The project does not imply that every migration is safe to execute repeatedly. Review each migration before applying it to an existing database.
+
+## 13. Running the Application
+
+### Backend
 
 From the `Backend` directory:
 
 ```bash
-python -m uvicorn main:app --reload
+source venv/Scripts/activate
+
+DB_NAME=adaptivetrust python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Backend address:
+Backend:
 
 ```text
 http://127.0.0.1:8000
 ```
 
-Swagger API documentation:
+API documentation:
 
 ```text
 http://127.0.0.1:8000/docs
 ```
 
-### Step 6: Install frontend dependencies
+### Frontend
 
-Open another terminal:
+Open a second terminal:
 
 ```bash
 cd Frontend
 
-npm install
-```
-
-### Step 7: Start the frontend
-
-```bash
 npm run dev
 ```
 
-Open the local address displayed by Vite in your browser.
+Open the local address displayed by Vite.
 
-The frontend uses the Vite development proxy to forward `/api` requests to the backend.
+The frontend uses `/api` requests and the Vite development proxy to forward requests to the local FastAPI backend.
 
-## 8. API Endpoints
+For a phone demonstration over a public tunnel, configure the tunnel and backend networking carefully. Do not expose PostgreSQL directly to the internet. A development tunnel is not a production deployment.
 
-The main application endpoints are:
+## 14. API Documentation
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/` | Home |
-| GET | `/health` | Backend health |
-| GET | `/db-health` | Database health |
-| POST | `/auth/login` | User login |
-| POST | `/devices/register` | Register a device |
-| GET | `/organisations/{organisation_id}/devices` | List devices |
-| POST | `/organisations/{organisation_id}/devices/{device_id}/approve` | Approve device |
-| POST | `/organisations/{organisation_id}/devices/{device_id}/revoke` | Revoke device |
-| GET | `/sessions/me` | View own sessions |
-| POST | `/sessions/{session_id}/revoke` | Revoke a session |
-| POST | `/sessions/{session_id}/challenge` | Create a security challenge |
-| POST | `/sessions/{session_id}/verify` | Verify a security challenge |
-| POST | `/gateway/evaluate` | Evaluate access risk |
-| GET | `/dashboard/{organisation_id}/summary` | Dashboard summary |
-| GET | `/dashboard/{organisation_id}/events` | Security events |
-| POST | `/demo/{scenario}` | Run a demo scenario |
-| GET | `/protected/hospital-records` | Example protected resource |
+FastAPI generates interactive API documentation.
 
-Swagger UI provides the request schemas and response details for each endpoint.
+Open:
 
-## 9. Risk Evaluation Demo
-
-AdaptiveTrust includes three predefined demonstration scenarios:
-
-**Normal**
-- Simulates normal access.
-- Expected decision: `allow`.
-
-**Suspicious**
-- Simulates suspicious access signals.
-- Expected decision: `step_up`.
-
-**High Risk**
-- Simulates multiple high-risk signals.
-- Expected decision: `restrict`.
-
-These scenarios demonstrate how the risk engine changes access decisions based on security signals.
-
-## 10. Testing and Verification
-
-The backend API tests use Pytest.
-
-Run the tests from the `Backend` directory:
-
-```bash
-python -m pytest tests/test_api.py -v
+```text
+http://127.0.0.1:8000/docs
 ```
 
-The current test suite contains 51 passing test cases.
+The API includes workflows for:
 
-Run the cryptographic security test:
+- Authentication and login.
+- Device registration and approval.
+- Session listing and revocation.
+- Device challenge creation and verification.
+- MFA setup, enablement and verification.
+- Protected hospital resources.
+- Gateway risk evaluation.
+- Security-event monitoring.
+- Security analytics and alerts.
+- Organisation onboarding and administration.
+- Patient and clinical-record workflows.
+- Location and QR-related workflows where configured.
+
+The live OpenAPI documentation is the authoritative reference for the current request schemas, response formats and available endpoints.
+
+## 15. Security and Risk Evaluation
+
+AdaptiveTrust combines deterministic policy checks with available risk signals.
+
+Signals used by the risk engine include:
+
+- New-device context.
+- Unusual IP context.
+- Unusual location context.
+- Unusual access time.
+- Failed verification.
+- High request frequency.
+- Sensitive-resource access.
+- Browser or user-agent changes.
+- Multiple location observations.
+
+The exact availability of each signal depends on the current collection path and implementation.
+
+The risk engine calculates a score and returns a policy decision.
+
+Typical decision categories include:
+
+| Decision | Meaning |
+|---|---|
+| Allow | Permit the request |
+| Monitor | Permit while recording elevated monitoring information |
+| Step-up | Block pending additional verification or policy handling |
+| Restrict | Deny access under the configured policy |
+
+The gateway currently permits `allow` and `monitor` decisions and blocks other decisions on protected routes.
+
+A blocked `step_up` decision should not be described as a fully completed automatic verification flow unless the additional verification flow is actually completed.
+
+Risk scores are policy indicators. They are not probabilities that an account has been compromised.
+
+### Machine-learning integration
+
+The backend contains an optional anomaly-detection integration.
+
+Machine-learning output is not a substitute for authentication, session validation or organisation policy.
+
+The model and its contribution require appropriate training, evaluation, monitoring and independent validation before making production security claims.
+
+## 16. Location Intelligence
+
+AdaptiveTrust includes location-related context for security monitoring.
+
+### Available context
+
+IP geolocation can provide approximate city and country information based on the connecting IP address.
+
+Location observations can be associated with organisation, user, device and session records.
+
+### Important limitations
+
+- IP geolocation is approximate.
+- It is not GPS.
+- It does not prove the user is physically present at a hospital.
+- A QR check-in is a token-based zone check-in, not proof of identity or physical presence.
+- Indoor positioning needs stronger corroborating signals.
+
+### Roadmap
+
+Potential improvements include:
+
+- QR-based indoor check-in pilots.
+- BLE beacon integration.
+- GPS integration where appropriate.
+- Stronger device-to-location correlation.
+- Corroborated location intelligence.
+
+## 17. Testing
+
+Run backend checks from the `Backend` directory with the virtual environment activated.
+
+### Compile Python source
 
 ```bash
-python test_security.py
+python -m compileall -q .
 ```
 
-Run static type checking:
+### Run the backend test suite
+
+```bash
+python -m pytest -q
+```
+
+### Run static type checking
 
 ```bash
 pyright .
 ```
 
-Run frontend linting:
+### Run frontend linting
 
 ```bash
 cd ../Frontend
+
 npm run lint
 ```
 
-Build the frontend:
+### Build the frontend
 
 ```bash
 npm run build
 ```
 
-Previously verified results:
+Record the actual results from the current branch and environment when publishing a release.
 
-- Backend API tests: 51 passed.
-- Cryptographic security test: passed.
-- Pyright: 0 errors, 0 warnings, 0 informations.
-- ESLint: passed.
-- Vite production build: passed.
+A successful test run is useful evidence, but it does not by itself prove production readiness, security certification or resistance to every attack.
 
-## 11. Future Enhancements
+## 18. Current Limitations
 
-Possible future improvements include:
+AdaptiveTrust is a working prototype and MVP foundation. It is not yet a fully independently validated enterprise security product.
 
-- Automatic IP-change detection.
-- Reliable location and network anomaly detection.
-- Request-frequency monitoring.
-- Session idle timeout enforcement.
-- Actual step-up verification enforcement on protected resources.
-- Stronger device enrollment and device-bound authentication.
-- Android integration using Android Keystore.
-- WebAuthn/passkey integration.
-- Machine-learning-based risk analysis.
-- Production deployment and monitoring.
+Current limitations include:
 
-## 12. Current Project Scope and Limitations
+- Integration is required for applications to use the gateway.
+- IP geolocation is approximate rather than verified physical positioning.
+- Indoor location needs further validation and stronger signals.
+- The optional ML integration needs further real-world evaluation.
+- Additional security testing and independent assessment are required.
+- Deployment, secrets management, monitoring and operational reliability need production hardening.
+- Healthcare workflows are demonstrations, not a certified clinical record system.
+- Production-scale performance and multi-tenant isolation require further testing.
 
-AdaptiveTrust is an academic MVP and security prototype, not a production-ready security product.
+## 19. Roadmap
 
-The risk engine currently uses predefined weights and rules. Some signals are available for demo evaluation but are not yet automatically collected from real-world request telemetry.
+### Current foundation
 
-The step-up decision currently blocks the request rather than automatically completing an additional verification flow.
+- Authentication and account security.
+- Device registration and approval.
+- Cryptographic device challenges.
+- Server-side session management.
+- Adaptive risk evaluation.
+- Protected application routes.
+- Organisation-level policies.
+- MFA.
+- Security-event monitoring.
+- Hospital demonstration workflows.
+- Approximate IP location context.
 
-Device enrollment, cryptographic key storage and deployment security require further hardening before production use.
+### Next
 
-## 13. Project Outcome
+- Complete and validate device-bound identity.
+- Stronger WebAuthn and passkey integration.
+- Controlled healthcare design-partner pilot.
+- QR indoor-location pilot and evaluation.
+- Stronger security and performance testing.
+- Improved anomaly-detection validation.
+- Better operational observability.
 
-AdaptiveTrust demonstrates a zero-trust approach to application access by combining authentication, device trust, server-side session management, cryptographic challenges, adaptive risk scoring and a security gateway.
+### Later
 
-The project provides a foundation for continuous access evaluation instead of relying only on initial login authentication.
+- BLE indoor positioning.
+- GPS integration where justified.
+- Enterprise SSO integrations.
+- SIEM and SOAR integrations.
+- Production deployment and scaling.
+- Selective service separation when operational needs justify it.
+
+## 20. Security Notice
+
+Do not use this prototype as the sole security control for a production healthcare environment.
+
+Before production deployment, conduct:
+
+- Independent security review.
+- Threat modelling.
+- Penetration testing.
+- Access-control and tenant-isolation testing.
+- Secure deployment review.
+- Backup and recovery testing.
+- Monitoring and incident-response planning.
+- Privacy and regulatory review appropriate to the deployment jurisdiction.
+
+Never commit:
+
+- `.env` files.
+- Database dumps.
+- Private keys.
+- Real patient data.
+- SMTP credentials.
+- Access tokens.
+- Local GeoIP database files.
+- Generated demo secrets.
+
+If a credential has ever been committed to a public repository, rotate it. Removing the file in a later commit does not remove it from Git history.
+
+## 21. Contributing
+
+Contributions are welcome.
+
+Suggested workflow:
+
+1. Fork the repository.
+2. Create a feature branch.
+3. Make focused changes.
+4. Run backend tests.
+5. Run frontend linting and production build.
+6. Review the Git diff for secrets and unintended files.
+7. Submit a pull request describing the change.
+
+Keep documentation aligned with actual implementation. Clearly label proposed functionality as planned rather than implemented.
+
+## 22. Project Vision
+
+AdaptiveTrust aims to make application access more accountable by continuously evaluating the relationship between identity, device, session, request context and organisational policy.
+
+The hospital demonstration is the first focused use case.
+
+The longer-term opportunity is to provide a reusable security layer for organisations that need better visibility and control over authenticated application sessions.
+
+**AdaptiveTrust — Keep verifying. Keep access accountable.**
 
 ---
 
-**Repository:** https://github.com/ksivakumarreddy24-code/adaptive-trust
-
-**Project:** AdaptiveTrust – Zero-Trust Security Gateway
+**Repository:** https://github.com/ksivakumarreddy24-code/adaptive-trust  
+**Project:** AdaptiveTrust — Continuous Session Security Platform  
+**Status:** Working prototype / MVP foundation
